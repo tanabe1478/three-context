@@ -16,6 +16,17 @@
 
 根拠は `research/`、設計の判断は `docs/design.ja.md` にある。
 
+## 着想
+
+セッションログと要約の扱いは、Arjun Kumar さんの [The bitter lesson for agent memory](https://hatchery.build/blog/the-bitter-lesson-for-agent-memory)（2026-12-02）に着想を得ている。次の点は、この記事による。
+
+- 事実を前もって抽出せず、エージェント自身のイベントログを残して、エージェントに検索させる
+- 加工した記憶は、原文の代わりではなく、原文へのキャッシュと索引として扱う
+- 何を手元に置くかは利用の記録で決め、モデルの弱点を補う仕組みは外せるように作る
+- エージェントに渡す道具を describe・search・query の3つにする。この形は、記事が紹介しているライブラリ [Tardigrade](https://github.com/clavia-labs/tardigrade) にならった。three-context は Tardigrade そのものは使っていない
+
+記事は、ホットキャッシュ・索引・イベントログの階層を提案したうえで、実装も評価もしていないと断っている。three-context は、その考えを、すでにあるコーディングエージェントとチームの文書の上で動かしてみる試みである。ここでの効果も、まだ測っていない。各点をどう当てはめ、何を採らなかったかは、`docs/design.ja.md` と `research/` にある。
+
 ## 何が正本か
 
 SQLite のファイルは3つあり、役割が違う。どれも git 管理しない。

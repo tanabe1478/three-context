@@ -16,6 +16,17 @@ The content itself (ADRs, meeting notes, summaries) lives in the workspace that 
 
 The evidence is in `research/` and the design decisions are in `docs/design.md`.
 
+## Inspiration
+
+The way three-context treats session logs and summaries is inspired by [The bitter lesson for agent memory](https://hatchery.build/blog/the-bitter-lesson-for-agent-memory) by Arjun Kumar (2 Dec 2026). The following come from that essay.
+
+- Keep the agent's own event log and let the agent search it, instead of extracting facts in advance
+- Treat processed memory as a cache and an index to the originals, not as a replacement for them
+- Decide what to keep close at hand from the access log, and build what compensates for a model's weakness so that it can be removed
+- The three tools given to the agent: describe, search, and query. This shape follows [Tardigrade](https://github.com/clavia-labs/tardigrade), the library the essay introduces. three-context does not use Tardigrade itself
+
+The essay proposes a hierarchy of hot cache, index, and event log, and states that it does not implement or evaluate it. three-context is one attempt to run that idea on an existing coding agent and on a team's documents. Its effect here has not been measured yet either. How each point was applied, and what was not adopted, is in `docs/design.md` and `research/`.
+
 ## What is the source of truth
 
 There are three SQLite files, and they play different roles. None of them is version-controlled.

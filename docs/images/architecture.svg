@@ -32,7 +32,7 @@
 <path d="M366 410 L366 500" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
 <path d="M596 410 L596 500" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
 <path d="M258 532 L236 532" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
-<path d="M696 532 L756 532" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/><text x="862" y="488" text-anchor="middle" class="edge">searched, missed</text>
+<path d="M696 532 L756 532" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/><text x="872" y="470" text-anchor="start" class="edge">searched, missed</text>
 <path d="M862 500 L862 430" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
 <path d="M862 366 L862 234 L696 234" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/><text x="872" y="200" text-anchor="start" class="edge">fix summaries,</text><text x="872" y="215" text-anchor="start" class="edge">promote, expire</text>
 </svg>

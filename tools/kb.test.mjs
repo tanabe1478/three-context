@@ -268,6 +268,9 @@ test('ops は終わった月の月次要約の欠け、同期の古さ、計測�
   // ベクトル検索を検討した日より後の取りこぼしだけを数える
   fs.writeFileSync(path.join(root, 'research/eval/state.json'), '{"last_run": "2026-10-29", "vector_reviewed": "2026-11-02"}');
   assert.doesNotMatch(runArgs(root, 'ops', '--today', '2026-11-05').out, /取りこぼし/);
+  // 手入れ（/kb-maintain）で原因を分けた日より後の取りこぼしだけを数える
+  fs.writeFileSync(path.join(root, 'research/eval/state.json'), '{"last_run": "2026-10-29", "maintained": "2026-11-03"}');
+  assert.doesNotMatch(runArgs(root, 'ops', '--today', '2026-11-05').out, /取りこぼし/);
   fs.writeFileSync(path.join(root, 'research/eval/state.json'), '{"last_run": "2026-10-29"}');
 
   fs.mkdirSync(path.join(root, 'sources/slack/digest'));

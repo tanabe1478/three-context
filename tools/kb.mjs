@@ -677,8 +677,9 @@ function opsFindings() {
   const qs = readTsv(path.join(EVAL_DIR, 'questions.tsv'));
   const latest = qs.map((q) => q.date).filter(isDate).sort().at(-1);
   if (latest && daysBetween(latest, TODAY) > OPS.questionsQuietDays) out.push(`ops: 質問の記録が ${latest} から途絶えている。research/eval/questions.tsv に足しているか確かめる`);
-  // ベクトル検索を検討した日（vector_reviewed）があれば、計測とその日の遅いほうより後の取りこぼしを数える
-  const missesSince = [lastRun, state.vector_reviewed].filter(isDate).sort().at(-1);
+  // 計測、ベクトル検索を検討した日（vector_reviewed）、手入れの日（maintained）のうち、いちばん遅い日より後の取りこぼしを数える。
+  // 手入れで原因を分けた取りこぼしを、もう一度知らせないため
+  const missesSince = [lastRun, state.vector_reviewed, state.maintained].filter(isDate).sort().at(-1);
   const misses = qs.filter((q) => q.miss && (!missesSince || q.date > missesSince));
   if (misses.length >= OPS.missesForVector) out.push(`ops: ${missesSince ? `${missesSince} より後の` : ''}取りこぼしが ${misses.length} 件ある。/kb-maintain で原因を分け、言い換えが多ければ言い換えに強い検索（ベクトル検索）を検討する`);
 

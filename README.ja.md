@@ -39,7 +39,7 @@ SQLite のファイルは3つあり、役割が違う。どれも git 管理し�
 | `tools/events.mjs` | Claude Code のセッションログの保存と検索。ツールの結果から Slack と Google Drive の原文を取り出す |
 | `tools/*-hook.sh`、`tools/*-daily.sh` | SessionStart フックと、1日1回のバックグラウンドの処理 |
 | `tools/kb-bench.sh` | 部品のあり・なしで、同じ質問を解かせて比べる |
-| `skills/` | `/recover-adr`、`/slack-decisions`、`/review-slack-decisions`、`/slack-digest`、`/kb-maintain`、`/kb-rethink` |
+| `skills/` | `/kb-ask`、`/recover-adr`、`/slack-decisions`、`/review-slack-decisions`、`/slack-digest`、`/kb-maintain`、`/kb-rethink` |
 | `templates/` | 設定、ADR、CLAUDE.md、.gitignore、コネクタの見本 |
 | `research/` | 設計原則と文献 |
 

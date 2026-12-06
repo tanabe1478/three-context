@@ -39,7 +39,7 @@ There are three SQLite files, and they play different roles. None of them is ver
 | `tools/events.mjs` | Keeps and searches Claude Code session logs. Extracts the original Slack and Google Drive text from tool results |
 | `tools/*-hook.sh`, `tools/*-daily.sh` | SessionStart hooks and once-a-day background jobs |
 | `tools/kb-bench.sh` | Runs the same questions with and without a component and compares |
-| `skills/` | `/recover-adr`, `/slack-decisions`, `/review-slack-decisions`, `/slack-digest`, `/kb-maintain`, `/kb-rethink` |
+| `skills/` | `/kb-ask`, `/recover-adr`, `/slack-decisions`, `/review-slack-decisions`, `/slack-digest`, `/kb-maintain`, `/kb-rethink` |
 | `templates/` | Samples for the config, ADRs, CLAUDE.md, .gitignore, and a connector |
 | `research/` | Design principles and literature |
 

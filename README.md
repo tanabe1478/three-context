@@ -18,54 +18,9 @@ The evidence is in `research/` and the design decisions are in `docs/design.md`.
 
 ## Architecture
 
-```mermaid
-flowchart TB
-  people["People"]
+![Architecture of three-context](docs/images/architecture.svg)
 
-  subgraph outside["Outside the workspace"]
-    ext["Document services, issue trackers, wikis"]
-    chat["Chat and meeting notes"]
-    sess["Agent session logs<br/>deleted by the agent after 30 days"]
-  end
-
-  subgraph truth["Kept in the workspace (sources of truth)"]
-    md["Markdown<br/>decisions, reference, records, lessons<br/>summaries in sources/"]
-    cache["Connector caches"]
-    log[(".kb/log.sqlite<br/>every log line, byte for byte<br/>append-only, verified, backed up")]
-  end
-
-  subgraph derived["Derived indexes (can be deleted and rebuilt)"]
-    kb[(".kb/kb.sqlite")]
-    ev[(".kb/events.sqlite")]
-  end
-
-  subgraph use["Retrieval"]
-    tools["kb.mjs search, sql<br/>events.mjs search, read, query"]
-    agent["Agent with /kb-ask"]
-  end
-
-  subgraph loop["Maintenance loop"]
-    acc["Access log and recorded misses"]
-    maint["/kb-maintain and /kb-rethink<br/>ops thresholds, SessionStart hooks"]
-  end
-
-  people -- "write and approve" --> md
-  ext -- "connector sync" --> cache
-  chat -- "read by the agent" --> sess
-  sess -- "events.mjs sync" --> log
-  md --> kb
-  cache --> kb
-  log --> ev
-  kb --> tools
-  ev --> tools
-  tools --> agent
-  agent -- "answers with sources" --> people
-  tools --> acc
-  acc --> maint
-  maint -- "fix summaries, promote, expire" --> md
-```
-
-Reading from top to bottom: originals come in from outside, the workspace keeps them, the indexes are built from what is kept, and the agent retrieves through the tools. The maintenance loop on the right uses what was searched and what was missed to improve the Markdown layer, which is the index and cache that people and the agent read first.
+Yellow boxes are sources of truth and blue boxes are derived indexes. Reading from top to bottom: originals come in from outside, the workspace keeps them, the indexes are built from what is kept, and the agent retrieves through the tools. The maintenance loop on the right uses what was searched and what was missed to improve the Markdown layer, which is the index and cache that people and the agent read first.
 
 ## Inspiration
 

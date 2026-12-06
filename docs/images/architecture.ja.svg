@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" width="1000" height="600" role="img" aria-label="three-context の構成">
+<title>three-context の構成</title>
+<style>text{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif;fill:#1f2328} .band{font-size:13px;font-weight:600;fill:#57606a} .name{font-size:14px;font-weight:600} .sub{font-size:12px;fill:#424a53} .edge{font-size:12px;fill:#57606a}</style>
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#57606a"/></marker></defs>
+<rect x="0" y="0" width="1000" height="600" rx="10" fill="#ffffff"/>
+<rect x="16" y="16" width="700" height="112" rx="8" fill="#f6f8fa" stroke="#d0d7de"/><text x="28" y="36" class="band">ワークスペースの外</text>
+<rect x="16" y="150" width="700" height="150" rx="8" fill="#f6f8fa" stroke="#d0d7de"/><text x="28" y="170" class="band">ワークスペースに持つもの：正本</text>
+<rect x="16" y="330" width="700" height="96" rx="8" fill="#f6f8fa" stroke="#d0d7de"/><text x="28" y="350" class="band">派生物の索引：消しても作り直せる</text>
+<rect x="16" y="456" width="700" height="128" rx="8" fill="#f6f8fa" stroke="#d0d7de"/><text x="28" y="476" class="band">取り出す</text>
+<rect x="740" y="330" width="244" height="254" rx="8" fill="#f6f8fa" stroke="#d0d7de"/><text x="752" y="350" class="band">手入れの循環</text>
+<rect x="36" y="48" width="200" height="60" rx="6" fill="#ffffff" stroke="#57606a" stroke-width="1.5"/><text x="136.0" y="74.0" text-anchor="middle" class="name">文書サービス、</text><text x="136.0" y="91.0" text-anchor="middle" class="sub">issue トラッカー、wiki</text>
+<rect x="258" y="48" width="216" height="60" rx="6" fill="#ffffff" stroke="#57606a" stroke-width="1.5"/><text x="366.0" y="74.0" text-anchor="middle" class="name">エージェントのセッションログ</text><text x="366.0" y="91.0" text-anchor="middle" class="sub">（30 日で消える）</text>
+<rect x="496" y="48" width="200" height="60" rx="6" fill="#ffffff" stroke="#57606a" stroke-width="1.5"/><text x="596.0" y="74.0" text-anchor="middle" class="name">チャット、</text><text x="596.0" y="91.0" text-anchor="middle" class="sub">会議メモ</text>
+<rect x="36" y="198" width="200" height="72" rx="6" fill="#fff8c5" stroke="#9a6700" stroke-width="1.5"/><text x="136.0" y="238.5" text-anchor="middle" class="name">コネクタの cache</text>
+<rect x="258" y="198" width="216" height="72" rx="6" fill="#fff8c5" stroke="#9a6700" stroke-width="1.5"/><text x="366.0" y="221.5" text-anchor="middle" class="name">.kb/log.sqlite</text><text x="366.0" y="238.5" text-anchor="middle" class="sub">ログの行を1バイトも変えずに持つ</text><text x="366.0" y="255.5" text-anchor="middle" class="sub">追記だけ、検査する、写しを取る</text>
+<rect x="496" y="198" width="200" height="72" rx="6" fill="#fff8c5" stroke="#9a6700" stroke-width="1.5"/><text x="596.0" y="221.5" text-anchor="middle" class="name">Markdown</text><text x="596.0" y="238.5" text-anchor="middle" class="sub">decisions、reference、records、</text><text x="596.0" y="255.5" text-anchor="middle" class="sub">lessons、要約</text>
+<rect x="258" y="366" width="216" height="44" rx="6" fill="#ddf4ff" stroke="#0969da" stroke-width="1.5"/><text x="366.0" y="392.5" text-anchor="middle" class="name">.kb/events.sqlite</text>
+<rect x="496" y="366" width="200" height="44" rx="6" fill="#ddf4ff" stroke="#0969da" stroke-width="1.5"/><text x="596.0" y="392.5" text-anchor="middle" class="name">.kb/kb.sqlite</text>
+<rect x="36" y="500" width="200" height="64" rx="6" fill="#ffffff" stroke="#57606a" stroke-width="1.5"/><text x="136.0" y="528.0" text-anchor="middle" class="name">エージェント（/kb-ask）</text><text x="136.0" y="545.0" text-anchor="middle" class="sub">根拠を示して答える</text>
+<rect x="258" y="500" width="438" height="64" rx="6" fill="#ffffff" stroke="#57606a" stroke-width="1.5"/><text x="477.0" y="528.0" text-anchor="middle" class="name">kb.mjs  search、sql</text><text x="477.0" y="545.0" text-anchor="middle" class="sub">events.mjs  search、read、query</text>
+<rect x="756" y="500" width="212" height="64" rx="6" fill="#ffffff" stroke="#57606a" stroke-width="1.5"/><text x="862.0" y="528.0" text-anchor="middle" class="name">利用の記録、</text><text x="862.0" y="545.0" text-anchor="middle" class="sub">取りこぼしの記録</text>
+<rect x="756" y="366" width="212" height="64" rx="6" fill="#ffffff" stroke="#57606a" stroke-width="1.5"/><text x="862.0" y="394.0" text-anchor="middle" class="name">/kb-maintain、/kb-rethink</text><text x="862.0" y="411.0" text-anchor="middle" class="sub">運用の目安、フック</text>
+<path d="M136 108 L136 198" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/><text x="144" y="143" text-anchor="start" class="edge">コネクタの同期</text>
+<path d="M496 78 L474 78" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
+<text x="485" y="40" text-anchor="middle" class="edge">エージェントが読む</text>
+<path d="M366 108 L366 198" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/><text x="374" y="143" text-anchor="start" class="edge">events.mjs sync</text>
+<path d="M596 108 L596 198" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/><text x="604" y="143" text-anchor="start" class="edge">要約する</text>
+<text x="586" y="289" text-anchor="end" class="edge">人が書き、承認する</text>
+<path d="M366 270 L366 366" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
+<path d="M596 270 L596 366" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
+<path d="M136 270 L136 316 L540 316 L540 366" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
+<path d="M366 410 L366 500" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
+<path d="M596 410 L596 500" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
+<path d="M258 532 L236 532" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
+<path d="M696 532 L756 532" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/><text x="862" y="488" text-anchor="middle" class="edge">引かれた語、取りこぼし</text>
+<path d="M862 500 L862 430" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
+<path d="M862 366 L862 234 L696 234" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/><text x="872" y="200" text-anchor="start" class="edge">要約を直す、</text><text x="872" y="215" text-anchor="start" class="edge">昇格する、失効させる</text>
+</svg>

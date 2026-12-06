@@ -12,7 +12,7 @@
 - `.kb/kb.sqlite` 上のすべてを入れた SQLite の索引。git 管理しない。件数を数える・条件で絞る・並べ替える・複数の資料を突き合わせる質問は、grep より先にこれを使う。`node three-context/tools/kb.mjs schema` で表を見て、`node three-context/tools/kb.mjs sql "SELECT ..."` で引く。全文検索は `node three-context/tools/kb.mjs search <語>...`
 - `.kb/events.sqlite` Claude Code のセッションログ（過去の対話、ツールの呼び出しと結果）と、そこから取り出した Slack・Drive の原文。git 管理しない。過去のセッションで何を調べ、どう失敗し、どう解いたかは `node three-context/tools/events.mjs search <語>...` で引き、`node three-context/tools/events.mjs read <セッション ID>` で前後を読む
 - `people.md` 誰が何を知っているか
-- `three-context/` 知識層の仕組み（ツール、スキル、原則）。独立した git リポジトリ。仕組みを見直すときだけ `three-context/docs/design.md` と `three-context/research/` を読む
+- `three-context/` 知識層の仕組み（ツール、スキル、原則）。独立した git リポジトリ。仕組みを見直すときだけ `three-context/docs/design.ja.md` と `three-context/research/` を読む
 
 ## ルール
 

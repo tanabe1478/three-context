@@ -21,7 +21,7 @@
 // ワークスペースのルートは lib/config.mjs の順で決める（--root、THREE_CONTEXT_ROOT、three-context.config.json のある場所、作業ディレクトリ）。
 // 目安の値は three-context.config.json の ops で上書きできる。
 //
-// 資料の取り込み元（コネクタ）は three-context.config.json の connectors に書く。docs/connectors.md を参照。
+// 資料の取り込み元（コネクタ）は three-context.config.json の connectors に書く。docs/connectors.md（日本語は connectors.ja.md）を参照。
 // --today YYYY-MM-DD で今日の日付を差し替えられる（テスト用）。
 
 import fs from 'node:fs';

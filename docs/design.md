@@ -1,75 +1,77 @@
-# 設計の判断
+# Design decisions
 
-three-context の各部品が、何を選び、何を選ばなかったか。根拠の文献は `research/principles.md`。導入先での決定（ADR）は導入先のワークスペースにあり、ここには仕組みについての判断だけを書く。
+[日本語](design.ja.md)
 
-## 層の分け方と ADR の復元
+What each part of three-context chose and what it did not. The supporting literature is in `research/principles.md`. Decisions made in an adopting workspace (its ADRs) stay in that workspace. This document covers only decisions about the mechanism.
 
-- ワークスペースのルートに知識層を置く。なぜ（`decisions/`）、いまの姿（`reference/`）、その時点の記録（`records/`）、経験則（`lessons/`）、人への索引（`people.md`）を、確定した層とする。生の資料とその要約は `sources/` に置く
-- ADR は、各チームに書かせず、既存の資料（会議、チャット、設計の文書）から復元する。エージェントが下書き（proposed、recovered）を作り、人が承認する。資料にない理由や却下した案は「記録なし」と書き、推測で補わない
-- 選ばなかった案: チームの習慣として ADR を書く。複数のサブチームに作成を強いるのが難しい
-- 代償: 復元の作業が担当者に集まる
+## Layers, and recovering ADRs
 
-## コネクタ
+- The knowledge layer sits at the workspace root. The settled layer is: why (`decisions/`), what it is now (`reference/`), records of a point in time (`records/`), lessons (`lessons/`), and an index to people (`people.md`). Raw material and its summaries go in `sources/`.
+- ADRs are not written by each team. They are recovered from existing material (meetings, chat, design documents). The agent writes a draft (proposed, recovered) and a person approves it. Reasons and rejected options that are not in the material are written as "not recorded", never filled in by guessing.
+- Not chosen: making ADR writing a team habit. It is hard to require this of several sub-teams.
+- Cost: the recovery work concentrates on the person in charge.
 
-- 外部の資料（文書サービス、issue トラッカー）の取り込みは、本体に含めず、導入先が足すコネクタにする（`docs/connectors.md`）。どのサービスを使うかは導入先ごとに違い、認証の方法も違うため
-- コネクタは、同期（外部から取って cache に書く）と、索引（cache を読んで表に入れる）に分ける。同期は失敗することがあり、索引はファイルを読むだけにする
-- cache は git 管理しない。正本と版の履歴は外部にある。手元では grep と全文検索ができればよい
-- 最初の導入先では、文書サービスの資料と、機能要求の issue → 設計の文書 → PR の対応表を、コネクタとして持っている。対応表は、成果物の相互リンクを向きを問わずつないで作り、ADR は1つの機能に収まらない決定だけに使う
+## Connectors
 
-## Slack の決定ログ
+- Importing external material (document services, issue trackers) is not in the core. Each adopting workspace adds connectors (`docs/connectors.md`), because the services and the way to authenticate differ from one workspace to another.
+- A connector is split into sync (fetch from outside and write a cache) and index (read the cache into tables). Sync can fail. Indexing only reads files.
+- The cache is not version-controlled. The source of truth and its history are outside. Locally, grep and full-text search are enough.
+- The first adopting workspace has connectors for a document service and for a table that links feature requests (issues) to design documents to pull requests. The table is built by joining the cross-links between those artifacts in either direction. ADRs are used only for decisions that do not fit inside one feature.
 
-- 決めたチャンネルの投稿から、決定事項と、質問と回答を、日ごとのログに全件残す。機能・設計・ADR・領域へのマッピングは、各項目の属性として付ける
-- 自動抽出は下書きで、「確認: 未」で書く。対話中のエージェントが元のスレッドを読み直して確かめ、判断できないものだけ人に聞く
-- git 管理する層には本文を写さず、要約とパーマリンクで持つ
-- 選ばなかった案: マッピングできたものだけを残す（落としたものを後で確かめられない）。仕様の文書へ直接反映する（誤りが正本に入る）。メンバーの発言をワークスペース全体から集める（監視に近い）
+## Slack decision log
 
-## SQLite の索引
+- From a fixed set of channels, every decision and every answered question is kept in a per-day log. Mapping to a feature, a design document, an ADR, or an area is an attribute of each item.
+- Automatic extraction is a draft, written as "confirmed: not yet". The agent in an interactive session rereads the original thread to confirm, and asks a person only when it cannot decide.
+- The version-controlled layer holds summaries and permalinks, not the message text.
+- Not chosen: keeping only the items that could be mapped (dropped items cannot be checked later); writing directly into spec documents (errors would enter the source of truth); collecting members' messages from the whole chat workspace (close to surveillance).
 
-- 正本は Markdown のまま変えない。そこから作り直せる SQLite の索引（`.kb/kb.sqlite`）と、問い合わせのコマンドを足す。索引は git 管理しない
-- 全文検索は FTS5 の trigram。日本語を単語に分けずに引ける
-- 数える・絞る・並べる・突き合わせる質問で、エージェントが手探りする費用を抑えるため
-- 選ばなかった案: 正本を SQLite やイベントログに移す（人が直接直せなくなる）
-- 外部の依存は足さない
+## SQLite index
 
-## 量が増えたときの運用
+- For settled knowledge, Markdown stays the source of truth. A SQLite index (`.kb/kb.sqlite`) that can be rebuilt from it, and commands to query it, are added. The index is not version-controlled.
+- Full-text search uses FTS5 with the trigram tokenizer, which works for Japanese without word segmentation.
+- The purpose is to cut the cost of the agent groping through files for questions that count, filter, sort, or join.
+- Not chosen: moving the source of truth into SQLite or an event log (people could no longer edit it directly).
+- No external dependencies are added.
 
-- 確定した層は小さく保ち、昇格と失効で入れ替える。生の資料の層は増えてよく、消さずに残し、索引と月次要約から引く
-- 同期、月次要約、計測、規模の目安を先に決め、目安を超えたら `kb.mjs ops` と SessionStart フックが知らせる。人が覚えていなくても運用が回るようにするため
-- 目安の値に根拠はない。運用しながら直す（`three-context.config.json` の ops）
-- 知識層を引いて答えた質問を `research/eval/questions.tsv` に記録し、計測の質問にする
+## Operating as it grows
 
-## ベクトル検索を見送った判断
+- The settled layer is kept small and turned over through promotion and expiry. The raw layer may grow. It is kept, not deleted, and is reached through the index and monthly digests.
+- Sync, monthly digests, measurement, and size thresholds are decided in advance. When a threshold is crossed, `kb.mjs ops` and the SessionStart hook report it, so operation continues even when nobody remembers.
+- The threshold values have no basis. Adjust them while operating (`ops` in `three-context.config.json`).
+- Questions answered from the knowledge layer are recorded in `research/eval/questions.tsv` and become the questions for measurement.
 
-- 検索の取りこぼしを原因で分けたところ、言い換えで語が合わなかったものは少数で、多くは資料がないか古いことが原因だった（最初の導入先で、6 件中 1 件、次の 15 件中 2 件）
-- そのため、ベクトル検索は入れず、資料の取り込みで埋める。言い換えの割合が増えたら検討し直す
-- 埋め込みを作るには、外部の API に資料を送るか、ローカルで動かす道具を足す必要がある
+## Why vector search was deferred
 
-## セッションログと原文
+- When search misses were classified by cause, few were caused by wording that did not match. Most were because the material did not exist or was stale (in the first adopting workspace, 1 of 6, then 2 of 15).
+- So vector search is not added, and the gaps are filled by importing material. This is reconsidered if the share of wording misses grows.
+- Creating embeddings would mean sending material to an external API or adding a local tool.
 
-- Claude Code のセッションログを `.kb/sessions/` に写して残し、発言、ツールの呼び出しと結果を `.kb/events.sqlite` に入れて検索させる。取り込むのは増えた分だけ
-- セッションログのツールの結果から、Slack の検索結果とスレッド、Google Drive の文書を、原文の表に取り出す。新しく読みに行くことはしない。日次の抽出もエージェントのセッションなので、原文はログに残っている
-- 要約と抽出は作り続けるが、原文の代わりではなく索引として扱う
-- `kb.mjs search` は、確定した層と要約を先に出し、原文を後ろに出す。セッションログは件数だけを知らせる。過去の試行錯誤が、確定した知見と同じ並びに出ないようにするため
-- `kb.mjs` と `events.mjs` は、`.kb/events.sqlite` だけでつながる。`events.mjs` と索引を消せば外れる
-- 検索の利用を `.kb/access.jsonl` に記録する。0 件だった検索と、よく当たる資料が分かる
-- 選ばなかった案
-  - 抽出と要約だけを残す: 抽出の時点で落としたものは、手元では引けない
-  - エージェントを作るための枠組みを取り込む: ログの検索が、その枠組み自身の記録の形と一体で、既存のエージェントのログには使えなかった。検索の口の形（describe・search・query）だけを借りた
-  - チャットや文書を別に取りに行って cache を作る: エージェントに原文を書き写させることになり、費用がかかり、写し間違える
-  - セッションログを `kb.sqlite` に入れる: `kb.sqlite` は全部を作り直す作りで、ログは対話のあいだ増え続ける
-- 代償: 索引が増える。古い試行錯誤が検索に出る。セッションログには、ツールの結果として機密の情報が入る
-- 効果はまだ測っていない。`KB_BENCH_EVENTS=1 tools/kb-bench.sh` で比べられる
+## Session logs and originals
 
-## 手入れと、仕組みの見直し
+- Claude Code session logs are copied to `.kb/sessions/` and kept. Messages, tool calls, and tool results go into `.kb/events.sqlite` for search. Only what was added since the last run is imported.
+- From tool results in the session logs, Slack search results and threads and Google Drive documents are extracted into tables of original text. Nothing new is fetched. The daily extraction is itself an agent session, so the originals are already in the logs.
+- Summaries and extractions continue to be produced, but as an index, not as a replacement for the originals.
+- `kb.mjs search` lists the settled layer and summaries first and originals after them. For session logs it reports only the number of hits, so that past trial and error does not appear side by side with settled knowledge.
+- `kb.mjs` and `events.mjs` are connected only through `.kb/events.sqlite`. Removing `events.mjs` and that file detaches the feature.
+- Searches are recorded in `.kb/access.jsonl`. This shows zero-hit searches and frequently hit documents.
+- Not chosen:
+  - Keeping only extractions and summaries: what was dropped at extraction time cannot be looked up locally.
+  - Adopting a framework for building agents: its log search was tied to the framework's own record format and could not be used on an existing agent's logs. Only the shape of the interface (describe, search, query) was borrowed.
+  - Fetching chat and documents separately to build a cache: the agent would have to copy out the originals, which costs money and introduces copying errors.
+  - Putting session logs into `kb.sqlite`: `kb.sqlite` is rebuilt as a whole, and the logs keep growing during a session.
+- Cost: the index grows. Old trial and error shows up in search. Session logs contain confidential information as tool results.
+- The effect has not been measured yet. `KB_BENCH_EVENTS=1 tools/kb-bench.sh` makes the comparison possible.
 
-- `/kb-maintain` が、利用の記録・取りこぼし・セッションログから、取りこぼしを原因で分け、索引とキャッシュを直す候補を出す。目的は、知識を作ることではなく、次に探す手間を減らすこと
-- `/kb-rethink` が、部品ごとに、使われたか・かかったもの・何を補っているかを事実で埋め、続ける・値を変える・外して比べる・やめる、を勧める。原文を検索させる方針そのものの反証も探す
-- 2つを分けたのは、頻度が違い、1つにまとめると見直しを呼び忘れるため
-- 導入先ごとの観察は、導入先の `research/observations.md` に書く。固有の事情を含むので、このリポジトリには書かない
+## Maintenance, and rethinking the mechanism
 
-## ツールの置き場所とワークスペースを分ける
+- `/kb-maintain` classifies misses by cause from the access log, recorded misses, and session logs, and proposes fixes to the index and the cache. Its purpose is to reduce the effort of the next search, not to create knowledge.
+- `/kb-rethink` fills in, for each component, whether it was used, what it cost, and what it compensates for, using facts, and recommends one of: keep, change a value, remove and compare, stop. It also looks for counter-evidence against the policy of searching originals.
+- They are separate because their frequency differs and because a single combined skill makes it easy to forget the rethink.
+- Observations from each adopting workspace go in that workspace's `research/observations.md`. They include workspace-specific circumstances, so they are not written in this repository.
 
-- ツールは、自分の置き場所からワークスペースを決めない。`--root`、`THREE_CONTEXT_ROOT`、`three-context.config.json` のある場所、作業ディレクトリの順で決める
-- 導入先の固有の値（チーム名、リポジトリの一覧、トークンの読み方、目安の値）は、`three-context.config.json` に置く
-- スキルとフックは、ツールをコマンドとして呼ぶだけにする。Claude Code 以外のエージェントや人も、同じコマンドを使える
-- エージェントに依る部分は、スキル、フック、セッションログの読み方（`events.mjs` の取り込み）に限る
+## Separating the tools from the workspace
+
+- A tool does not derive the workspace from its own location. It uses `--root`, `THREE_CONTEXT_ROOT`, the location of `three-context.config.json`, then the working directory, in that order.
+- Values specific to an adopting workspace (connectors, threshold values, the baseline commit for measurement) go in `three-context.config.json`.
+- Skills and hooks only call the tools as commands. Other agents and people can use the same commands.
+- The agent-dependent parts are limited to the skills, the hooks, and how session logs are read (the import in `events.mjs`).

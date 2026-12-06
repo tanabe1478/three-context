@@ -1,75 +1,97 @@
 # three-context
 
-長く続くプロダクトの知識（決定の理由、いまの仕様、経緯）を、人と AI エージェントが取り出せる形で持つための仕組み。Markdown を正本にし、索引と検索、エージェント自身のセッションログの検索、運用の目安、手入れのスキルを足す。
+[日本語](README.ja.md)
 
-中身（ADR、議事録、要約）は導入先のワークスペースに置き、このリポジトリには仕組みだけを置く。
+A way to keep the knowledge of a long-lived product (why decisions were made, what the spec is now, how it got there) in a form that both people and AI agents can retrieve. It keeps the originals, adds an index and search over them, searches the agent's own session logs, and comes with operational thresholds and maintenance skills.
 
-## 考え方
+The content itself (ADRs, meeting notes, summaries) lives in the workspace that adopts three-context. This repository holds only the mechanism.
 
-- 原文を残す。会議、チャット、エージェントのセッションログは、何が要るかが分かる前に要約すると情報を落とす。原文を残し、要るときにエージェントに検索させる
-- 要約と抽出は、原文の代わりではなく、原文に早くたどり着くための索引とキャッシュとして持つ
-- 確定した知見（ADR、reference）は小さく保ち、出典・承認者・見直し期限を持たせる。消さずに失効させる
-- 何を確定した層へ上げるかは、検索の利用の記録で決める
-- 足した部品は、あり・なしを測れて、外せるように作る
+## Ideas
 
-根拠は `research/`、設計の判断は `docs/design.md` にある。
+- Keep the originals. Summarizing meetings, chat, and agent session logs before you know what will be needed loses information. Keep the originals and let the agent search them when a question arrives.
+- Treat summaries and extractions as an index and a cache that lead to the originals faster, not as a replacement for them.
+- Keep the settled layer (ADRs, reference) small. Give each entry a source, an approver, and a review date. Expire entries instead of deleting them.
+- Decide what to promote into the settled layer from the record of what was actually searched.
+- Build every added component so that it can be measured with and without, and removed.
 
-## 構成
+The evidence is in `research/` and the design decisions are in `docs/design.md`.
 
-| 置き場所 | 中身 |
+## What is the source of truth
+
+SQLite is never the source of truth. Both databases are derived, are not version-controlled, and can be deleted and rebuilt.
+
+| Kind of knowledge | Source of truth | Derived from it |
+|---|---|---|
+| Settled knowledge (ADRs, reference, records, lessons) | Markdown in the workspace, written and approved by people | `.kb/kb.sqlite` |
+| Summaries and extractions (decision logs, digests, meeting summaries) | The originals they were made from. The Markdown is an index to them | `.kb/kb.sqlite` |
+| Agent sessions (messages, tool calls, tool results) | The session log files copied to `.kb/sessions/` | `.kb/events.sqlite` |
+| Chat and documents the agent has read | The external service. Locally, the tool results in the session logs | Tables in `.kb/events.sqlite` |
+| Material brought in by connectors | The external service. Locally, the connector's cache | `.kb/kb.sqlite` |
+
+## Layout
+
+| Path | Contents |
 |---|---|
-| `tools/kb.mjs` | 索引（`.kb/kb.sqlite`）、全文検索、読み取り専用の SQL、ADR の検査、運用の目安、利用の記録 |
-| `tools/events.mjs` | Claude Code のセッションログの保存と検索。ツールの結果から Slack と Google Drive の原文を取り出す |
-| `tools/*-hook.sh`、`tools/*-daily.sh` | SessionStart フックと、1日1回のバックグラウンドの処理 |
-| `tools/kb-bench.sh` | 部品のあり・なしで、同じ質問を解かせて比べる |
-| `skills/` | `/recover-adr`、`/slack-decisions`、`/review-slack-decisions`、`/slack-digest`、`/kb-maintain`、`/kb-rethink` |
-| `templates/` | 設定、ADR、CLAUDE.md、.gitignore、コネクタの見本 |
-| `research/` | 設計原則と文献 |
+| `tools/kb.mjs` | Index (`.kb/kb.sqlite`), full-text search, read-only SQL, ADR checks, operational thresholds, access log |
+| `tools/events.mjs` | Keeps and searches Claude Code session logs. Extracts the original Slack and Google Drive text from tool results |
+| `tools/*-hook.sh`, `tools/*-daily.sh` | SessionStart hooks and once-a-day background jobs |
+| `tools/kb-bench.sh` | Runs the same questions with and without a component and compares |
+| `skills/` | `/recover-adr`, `/slack-decisions`, `/review-slack-decisions`, `/slack-digest`, `/kb-maintain`, `/kb-rethink` |
+| `templates/` | Samples for the config, ADRs, CLAUDE.md, .gitignore, and a connector |
+| `research/` | Design principles and literature |
 
-ツールは Node.js 24 以上で動き、外部の依存はない（SQLite は組み込みの `node:sqlite`）。シェルスクリプトは zsh と bash。
+The tools run on Node.js 24 or later with no external dependencies (SQLite is the built-in `node:sqlite`). The shell scripts use zsh and bash.
 
-## 導入
+## Install
 
-ワークスペースのルートに、このリポジトリを `three-context/` として置く。
+Place this repository as `three-context/` at the root of your workspace.
 
 ```sh
-cd <ワークスペース>
+cd <workspace>
 git clone https://github.com/tanabe1478/three-context.git
-node three-context/tools/install.mjs            # スキルのリンク、フック、設定の見本
-node three-context/tools/install.mjs --hooks kb,slack-decisions   # Slack の日次の抽出も使うとき
+node three-context/tools/install.mjs            # skill links, hook, sample config
+node three-context/tools/install.mjs --hooks kb,slack-decisions   # also use the daily Slack extraction
 ```
 
-そのあと、次を手で行う。
+Then do the following by hand.
 
-1. 外部の資料を取り込むなら、コネクタを書いて `three-context.config.json` に登録する（`docs/connectors.md`）
-2. `three-context/templates/CLAUDE-snippet.md` を CLAUDE.md に、`gitignore-snippet` を `.gitignore` に写す
-3. `node three-context/tools/kb.mjs check` で確かめる
+1. If you want to bring in external material, write a connector and register it in `three-context.config.json` (`docs/connectors.md`).
+2. Copy `three-context/templates/CLAUDE-snippet.md` into your CLAUDE.md and `gitignore-snippet` into your `.gitignore`.
+3. Run `node three-context/tools/kb.mjs check`.
 
-ワークスペースのルートは、`--root`、環境変数 `THREE_CONTEXT_ROOT`、作業ディレクトリから上にたどって最初に `three-context.config.json` がある場所、作業ディレクトリ、の順で決まる。ツールの置き場所には依存しない。
+The workspace root is resolved in this order: `--root`, the `THREE_CONTEXT_ROOT` environment variable, the nearest ancestor of the working directory that contains `three-context.config.json`, then the working directory. It does not depend on where the tools are placed.
 
-## コネクタ
+## Connectors
 
-外部の資料（文書サービス、issue トラッカーなど）の取り込みは、本体に含めていない。導入先のワークスペースにコネクタのモジュールを置き、設定に登録すると、同期・索引・運用の目安に組み込まれる。仕様は `docs/connectors.md`、見本は `templates/connector-example.mjs`。
+Importing external material (document services, issue trackers, and so on) is not part of the core. Put a connector module in your workspace and register it in the config, and it becomes part of sync, indexing, and the operational thresholds. The interface is described in `docs/connectors.md` and a sample is in `templates/connector-example.mjs`.
 
-## 使う
+## Usage
 
 ```sh
-node three-context/tools/kb.mjs search <語>...          # 確定した層 → 要約 → 原文の順に出る
-node three-context/tools/kb.mjs sql "SELECT ..."        # 表は schema で見る
-node three-context/tools/kb.mjs sync                    # コネクタを同期して索引を作り直す
-node three-context/tools/kb.mjs ops                     # 対応が要るもの
-node three-context/tools/kb.mjs access                  # 0 件だった検索と、よく当たる資料
-node three-context/tools/events.mjs search <語>...      # 過去のセッション
-node three-context/tools/events.mjs read <セッション ID>
+node three-context/tools/kb.mjs search <term>...        # settled layer, then summaries, then originals
+node three-context/tools/kb.mjs sql "SELECT ..."        # see the tables with schema
+node three-context/tools/kb.mjs sync                    # sync connectors and rebuild the index
+node three-context/tools/kb.mjs ops                     # things that need attention
+node three-context/tools/kb.mjs access                  # zero-hit searches and frequently hit documents
+node three-context/tools/events.mjs search <term>...    # past sessions
+node three-context/tools/events.mjs read <session id>
 ```
 
-`KB_EVENTS=0` でセッションログの索引をつながず、`KB_ACCESS_LOG=0` で利用を記録しない。
+Set `KB_EVENTS=0` to leave the session-log index detached, and `KB_ACCESS_LOG=0` to stop recording access.
 
-## 扱う情報について
+## About the data it handles
 
-- `.kb/` には、セッションログの写しと、そこに含まれるツールの結果（チャットや文書の原文）が入る。git 管理せず、外に出さない
-- このリポジトリには、導入先の固有の名前（人名、顧客名、チャンネル、リポジトリ名）を書かない
+- `.kb/` holds a copy of the session logs and the tool results inside them (original chat and document text). Do not put it under version control or share it.
+- Do not write names specific to an adopting workspace (people, customers, channels, repositories) in this repository.
 
-## 状態
+## Language
 
-1つのワークスペースで運用しながら作っている。Claude Code を前提にした部分（スキル、フック、セッションログの形）と、エージェントに依らない部分（`tools/` のコマンド）を分けてある。Claude Code のプラグインとしての配布はまだ用意していない。
+The tool output, skills, templates, and `research/` are written in Japanese. `README` and `docs/` are available in English and Japanese.
+
+## Status
+
+Built while operating it in one workspace. The parts that assume Claude Code (skills, hooks, the session-log format) are separated from the parts that do not depend on the agent (the commands in `tools/`). Distribution as a Claude Code plugin is not provided yet.
+
+## License
+
+[MIT](LICENSE)

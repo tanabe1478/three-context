@@ -5,7 +5,7 @@ description: Slack から自動抽出した決定ログ（sources/slack/decision
 
 # Slack の決定ログと質問と回答を確認する
 
-自動抽出（`/slack-decisions`、ヘッドレス実行）は下書き。ここでは対話中の Claude が判断し直す。方針は three-context/docs/design.md の「Slack の決定ログ」。
+自動抽出（`/slack-decisions`、ヘッドレス実行）は下書き。ここでは対話中の Claude が判断し直す。方針は three-context/docs/design.ja.md の「Slack の決定ログ」。
 
 ## 1. 対象を集める
 

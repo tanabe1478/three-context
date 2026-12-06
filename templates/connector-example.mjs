@@ -3,7 +3,7 @@
 //   "connectors": [{ "module": "connectors/wiki.mjs", "sync": ["node", "connectors/wiki-sync.mjs"] }]
 //
 // この見本は、sources/wiki/cache/<番号>.md（frontmatter に title・url・updated_at）を読む。
-// cache を作る同期のコマンド（sync）は、別のスクリプトとして用意する。仕様は docs/connectors.md。
+// cache を作る同期のコマンド（sync）は、別のスクリプトとして用意する。仕様は docs/connectors.md（日本語は connectors.ja.md）。
 
 import fs from 'node:fs';
 import path from 'node:path';

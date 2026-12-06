@@ -5,7 +5,7 @@ description: 会議資料・設計の文書・議事録・Slack スレッド・G
 
 # 既存資料から ADR を復元する
 
-ADR は各チームに書いてもらわず、既存の資料から復元する（three-context/docs/design.md の「層の分け方と ADR の復元」）。Claude が下書きを作り、人が承認して accepted にする。
+ADR は各チームに書いてもらわず、既存の資料から復元する（three-context/docs/design.ja.md の「層の分け方と ADR の復元」）。Claude が下書きを作り、人が承認して accepted にする。
 
 ## 1. 資料を読む
 

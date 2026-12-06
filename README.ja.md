@@ -16,6 +16,57 @@
 
 根拠は `research/`、設計の判断は `docs/design.ja.md` にある。
 
+## 構成図
+
+```mermaid
+flowchart TB
+  people["人"]
+
+  subgraph outside["ワークスペースの外"]
+    ext["文書サービス、issue トラッカー、wiki"]
+    chat["チャット、会議メモ"]
+    sess["エージェントのセッションログ<br/>エージェントが 30 日で消す"]
+  end
+
+  subgraph truth["ワークスペースに持つもの（正本）"]
+    md["Markdown<br/>decisions、reference、records、lessons<br/>sources/ の要約"]
+    cache["コネクタの cache"]
+    log[(".kb/log.sqlite<br/>ログの行を1バイトも変えずに持つ<br/>追記だけ、検査する、写しを取る")]
+  end
+
+  subgraph derived["派生物の索引（消しても作り直せる）"]
+    kb[(".kb/kb.sqlite")]
+    ev[(".kb/events.sqlite")]
+  end
+
+  subgraph use["取り出す"]
+    tools["kb.mjs search、sql<br/>events.mjs search、read、query"]
+    agent["エージェント（/kb-ask）"]
+  end
+
+  subgraph loop["手入れの循環"]
+    acc["利用の記録、取りこぼしの記録"]
+    maint["/kb-maintain、/kb-rethink<br/>運用の目安、SessionStart フック"]
+  end
+
+  people -- "書く、承認する" --> md
+  ext -- "コネクタの同期" --> cache
+  chat -- "エージェントが読む" --> sess
+  sess -- "events.mjs sync" --> log
+  md --> kb
+  cache --> kb
+  log --> ev
+  kb --> tools
+  ev --> tools
+  tools --> agent
+  agent -- "根拠を示して答える" --> people
+  tools --> acc
+  acc --> maint
+  maint -- "要約を直す、昇格する、失効させる" --> md
+```
+
+上から下へ読む。原文が外から入り、ワークスペースがそれを持ち、持っているものから索引を作り、エージェントが道具を通して取り出す。手入れの循環は、引かれたものと取りこぼしたものを使って、Markdown の層（人とエージェントが最初に読む索引とキャッシュ）を直す。
+
 ## 着想
 
 セッションログと要約の扱いは、Arjun Kumar さんの [The bitter lesson for agent memory](https://hatchery.build/blog/the-bitter-lesson-for-agent-memory)（2026-12-02）に着想を得ている。次の点は、この記事による。

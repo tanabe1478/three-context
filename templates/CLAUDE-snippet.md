@@ -10,7 +10,8 @@
 - （コネクタを足したら、その資料の置き場所と引き方をここに書く。スキルはこの一覧を見て資料を探す）
 - `sources/slack/decisions/`、`sources/slack/qa/`、`sources/slack/digest/` Slack から抜き出した決定事項、質問と回答、月次要約
 - `.kb/kb.sqlite` 上のすべてを入れた SQLite の索引。git 管理しない。件数を数える・条件で絞る・並べ替える・複数の資料を突き合わせる質問は、grep より先にこれを使う。`node three-context/tools/kb.mjs schema` で表を見て、`node three-context/tools/kb.mjs sql "SELECT ..."` で引く。全文検索は `node three-context/tools/kb.mjs search <語>...`
-- `.kb/events.sqlite` Claude Code のセッションログ（過去の対話、ツールの呼び出しと結果）と、そこから取り出した Slack・Drive の原文。git 管理しない。過去のセッションで何を調べ、どう失敗し、どう解いたかは `node three-context/tools/events.mjs search <語>...` で引き、`node three-context/tools/events.mjs read <セッション ID>` で前後を読む
+- `.kb/log.sqlite` Claude Code のセッションログの正本（行をそのまま持つ。追記だけ）。消さない。git 管理しない
+- `.kb/events.sqlite` セッションログの検索用の索引（過去の対話、ツールの呼び出しと結果）と、そこから取り出した Slack・Drive の原文。消しても作り直せる。git 管理しない。過去のセッションで何を調べ、どう失敗し、どう解いたかは `node three-context/tools/events.mjs search <語>...` で引き、`node three-context/tools/events.mjs read <セッション ID>` で前後を読む
 - `people.md` 誰が何を知っているか
 - `three-context/` 知識層の仕組み（ツール、スキル、原則）。独立した git リポジトリ。仕組みを見直すときだけ `three-context/docs/design.ja.md` と `three-context/research/` を読む
 

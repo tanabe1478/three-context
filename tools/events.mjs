@@ -1,18 +1,30 @@
 #!/usr/bin/env node
 // Claude Code のセッションログ（エージェント自身のイベントログ）を残し、検索できるようにする。外部依存なし。
 //
-//   events.mjs sync       セッションログを .kb/sessions/ に写し、.kb/events.sqlite に足す（増えた分だけ）
+//   events.mjs sync       セッションログを .kb/log.sqlite にそのまま入れ、.kb/events.sqlite（検索用の索引）に足す（増えた分だけ）
 //   events.mjs describe   表と列、イベントの種類とツールごとの件数、期間を出す
 //   events.mjs search <語>... [--type user|assistant|tool_use|tool_result] [--tool <名前>]
-//                                    [--session <ID の先頭>] [--from YYYY-MM-DD] [--through YYYY-MM-DD] [--limit 20]
-//   events.mjs query "<SELECT 文>"   読み取り専用で SQL を実行する
+//                         [--session <ID の先頭>] [--from YYYY-MM-DD] [--through YYYY-MM-DD] [--limit 20]
+//   events.mjs query "<SELECT 文>"   読み取り専用で SQL を実行する。元の行は log.lines（raw が JSON の1行）で引ける
 //   events.mjs sessions [--limit 30] セッションを新しい順に出す
 //   events.mjs read <セッション ID の先頭> [--from <id>] [--limit 40] [--full]   セッションのイベントを順に読む
+//   events.mjs verify [--quick] [--backup]   log.sqlite が壊れていないか、行が欠けたり変わったりしていないかを確かめる
+//   events.mjs export <出力先>       log.sqlite から、元のファイルをバイト単位で復元する
 //
-// 口は記事の Tardigrade（describe・search・query）に合わせた。kb.mjs とは .kb/events.sqlite だけでつながる。
-// 外すときは、このファイルと .kb/events.sqlite を消す（kb.mjs はファイルがなければつながない）。
+// 2つのファイルに分ける。
+//   .kb/log.sqlite     正本。セッションログの行を1バイトも変えずに入れる。追記だけで、更新と削除は拒む。消さない
+//   .kb/events.sqlite  log.sqlite から作る検索用の索引。消しても sync で作り直せる
 //
-// 入っているもの:
+// 壊さずに入れる・壊れたら分かるための仕組み
+//   - 入れた行をその場で読み戻し、元のバイト列とハッシュ（SHA-256）を突き合わせる。合わなければ入れない
+//   - 元のファイルが書き換わったり縮んだりしていたら、上書きせず、別の世代として全体を入れ直して notices に残す
+//   - verify が、SQLite の整合性と、元のファイルごとのハッシュ・行数を確かめ、結果を .kb/events.verify.json に書く
+//   - verify --backup は、検査に通ったときだけ .kb/backup/log.sqlite に写しを取る（1世代）
+//
+// 口は describe・search・query の3つを基本にした。kb.mjs とは .kb/events.sqlite だけでつながる。
+// 検索を外すときは、.kb/events.sqlite を消して KB_EVENTS=0 にする。log.sqlite は残す。
+//
+// events.sqlite に入っているもの:
 //   events          利用者の発言、Claude の発言、ツールの呼び出しと結果。サブエージェントの分も含む
 //   sessions        セッションごとの題名、最初の依頼、期間、件数
 //   slack_messages  Slack の検索ツールの結果から取り出した投稿の原文（チャンネルと ts で1件）
@@ -25,6 +37,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { findRoot, toolCommand } from './lib/config.mjs';
@@ -40,10 +53,14 @@ const ROOT = findRoot(args);
 const SELF = toolCommand(ROOT, fileURLToPath(import.meta.url));
 // Claude Code は、作業ディレクトリの英数字以外を - に置き換えた名前でログを置く
 const SRC = path.resolve(opt('--src') ?? path.join(os.homedir(), '.claude', 'projects', ROOT.replace(/[^A-Za-z0-9]/g, '-')));
-const MIRROR = path.join(ROOT, '.kb', 'sessions');
+const LOG_FILE = path.join(ROOT, '.kb', 'log.sqlite');
+const BACKUP_FILE = path.join(ROOT, '.kb', 'backup', 'log.sqlite');
+const SYNC_STAMP = path.join(ROOT, '.kb', 'events.last_sync');
+const VERIFY_FILE = path.join(ROOT, '.kb', 'events.verify.json');
+const VERIFY_DAYS = 7; // sync --auto-verify が、前回の検査からこれより経っていたら検査する
 const DB_FILE = path.join(ROOT, '.kb', 'events.sqlite');
 
-// 全文検索に入れる文字数の上限。超えた分は切り、元の長さを chars に残す。全文は .kb/sessions/ の jsonl にある
+// 全文検索に入れる文字数の上限。超えた分は切り、元の長さを chars に残す。全文は log.sqlite の lines にある
 const CAP = { tool_use: 5000, tool_result: 20000 };
 const SLACK_SEARCH = /^mcp__.*[Ss]lack.*__slack_search_(public|public_and_private)$/;
 const SLACK_THREAD = /^mcp__.*[Ss]lack.*__slack_read_thread$/;
@@ -76,36 +93,265 @@ const TABLE_NOTES = {
   raw_search: 'slack_messages・slack_threads・drive_docs の全文検索（FTS5、trigram）。kind は slack | slack-thread | drive',
 };
 
-// ---- 写し ----
+// ---- 正本（log.sqlite）----
 
-// 元の場所にあるファイルを .kb/sessions/ に写す。消さない。元が小さくなっていたら写さない（残っているほうを守る）
-function mirror() {
-  let copied = 0;
+const LOG_SCHEMA = `
+CREATE TABLE IF NOT EXISTS sources (id INTEGER PRIMARY KEY, path TEXT NOT NULL, generation INTEGER NOT NULL, bytes INTEGER NOT NULL,
+  lines INTEGER NOT NULL, sha256 TEXT NOT NULL, mtime_ms INTEGER, first_seen TEXT, last_ingested TEXT, UNIQUE (path, generation));
+CREATE TABLE IF NOT EXISTS lines (id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL, line_no INTEGER NOT NULL, raw NOT NULL, UNIQUE (source_id, line_no));
+CREATE TABLE IF NOT EXISTS blobs (id INTEGER PRIMARY KEY, path TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, content BLOB NOT NULL,
+  first_seen TEXT, UNIQUE (path, sha256));
+CREATE TABLE IF NOT EXISTS blob_state (path TEXT PRIMARY KEY, bytes INTEGER, mtime_ms INTEGER);
+CREATE TABLE IF NOT EXISTS notices (id INTEGER PRIMARY KEY, at TEXT, kind TEXT, path TEXT, detail TEXT);
+CREATE TRIGGER IF NOT EXISTS lines_no_update BEFORE UPDATE ON lines BEGIN SELECT RAISE(ABORT, 'lines は追記だけ'); END;
+CREATE TRIGGER IF NOT EXISTS lines_no_delete BEFORE DELETE ON lines BEGIN SELECT RAISE(ABORT, 'lines は追記だけ'); END;
+CREATE TRIGGER IF NOT EXISTS blobs_no_update BEFORE UPDATE ON blobs BEGIN SELECT RAISE(ABORT, 'blobs は追記だけ'); END;
+CREATE TRIGGER IF NOT EXISTS blobs_no_delete BEFORE DELETE ON blobs BEGIN SELECT RAISE(ABORT, 'blobs は追記だけ'); END;
+CREATE TRIGGER IF NOT EXISTS sources_no_delete BEFORE DELETE ON sources BEGIN SELECT RAISE(ABORT, 'sources は消さない'); END;
+`;
+
+const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
+// UTF-8 として往復できる行は文字列で入れる（SQL の json_extract で引ける）。往復できないバイト列は BLOB のまま入れる
+const toStored = (buf) => {
+  const text = buf.toString('utf8');
+  return Buffer.from(text, 'utf8').equals(buf) ? text : buf;
+};
+const toBytes = (v) => (typeof v === 'string' ? Buffer.from(v, 'utf8') : Buffer.from(v));
+
+function openLog(readOnly = false) {
+  if (readOnly) return new DatabaseSync(LOG_FILE, { readOnly: true });
+  fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
+  const db = new DatabaseSync(LOG_FILE);
+  db.exec('PRAGMA busy_timeout = 20000; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
+  db.exec(LOG_SCHEMA);
+  return db;
+}
+
+// 元の場所のファイルを log.sqlite に入れる。jsonl は行ごと、ほかのファイルは丸ごと。memory/ は入れない
+function ingestLog(log) {
+  const now = new Date().toISOString();
+  const st = {
+    latest: log.prepare('SELECT * FROM sources WHERE path = ? ORDER BY generation DESC LIMIT 1'),
+    newSource: log.prepare("INSERT INTO sources (path, generation, bytes, lines, sha256, mtime_ms, first_seen, last_ingested) VALUES (?, ?, 0, 0, '', NULL, ?, ?)"),
+    advance: log.prepare('UPDATE sources SET bytes = ?, lines = ?, sha256 = ?, mtime_ms = ?, last_ingested = ? WHERE id = ?'),
+    touch: log.prepare('UPDATE sources SET mtime_ms = ? WHERE id = ?'),
+    line: log.prepare('INSERT INTO lines (source_id, line_no, raw) VALUES (?, ?, ?)'),
+    readBack: log.prepare('SELECT raw FROM lines WHERE source_id = ? AND line_no > ? ORDER BY line_no'),
+    notice: log.prepare('INSERT INTO notices (at, kind, path, detail) VALUES (?, ?, ?, ?)'),
+    blobState: log.prepare('SELECT bytes, mtime_ms FROM blob_state WHERE path = ?'),
+    setBlobState: log.prepare('INSERT INTO blob_state (path, bytes, mtime_ms) VALUES (?, ?, ?) ON CONFLICT(path) DO UPDATE SET bytes = excluded.bytes, mtime_ms = excluded.mtime_ms'),
+    blob: log.prepare('INSERT OR IGNORE INTO blobs (path, sha256, bytes, content, first_seen) VALUES (?, ?, ?, ?, ?)'),
+    blobBack: log.prepare('SELECT content FROM blobs WHERE path = ? AND sha256 = ?'),
+  };
+  const counts = { files: 0, lines: 0, blobs: 0, problems: [] };
+
+  const jsonl = (file, rel) => {
+    const stat = fs.statSync(file);
+    let cur = st.latest.get(rel);
+    if (cur && cur.bytes === stat.size && cur.mtime_ms === Math.floor(stat.mtimeMs)) return;
+    const buf = fs.readFileSync(file);
+    if (cur && (buf.length < cur.bytes || sha256(buf.subarray(0, cur.bytes)) !== cur.sha256)) {
+      // 取り込み済みの部分が変わった。上書きせず、次の世代として全体を入れ直す
+      st.notice.run(now, 'rewritten', rel, `取り込み済みの ${cur.bytes} バイトと内容が違う（いまは ${buf.length} バイト）。世代 ${cur.generation + 1} として入れ直した`);
+      counts.problems.push(`${rel}: 元のファイルが書き換わっていた。世代 ${cur.generation + 1} として入れ直した`);
+      st.newSource.run(rel, cur.generation + 1, now, now);
+      cur = st.latest.get(rel);
+    }
+    if (!cur) {
+      st.newSource.run(rel, 1, now, now);
+      cur = st.latest.get(rel);
+    }
+    // 書きかけの最後の行は次回に回す
+    const end = buf.lastIndexOf(0x0a) + 1;
+    if (end <= cur.bytes) {
+      st.touch.run(Math.floor(stat.mtimeMs), cur.id);
+      return;
+    }
+    const segment = buf.subarray(cur.bytes, end);
+    log.exec('BEGIN IMMEDIATE');
+    let no = cur.lines;
+    let at = 0;
+    while (at < segment.length) {
+      const nl = segment.indexOf(0x0a, at);
+      st.line.run(cur.id, ++no, toStored(segment.subarray(at, nl)));
+      at = nl + 1;
+    }
+    // 入れた行を読み戻し、元のバイト列と突き合わせる
+    const back = crypto.createHash('sha256');
+    for (const row of st.readBack.iterate(cur.id, cur.lines)) {
+      back.update(toBytes(row.raw));
+      back.update('\n');
+    }
+    if (back.digest('hex') !== sha256(segment)) {
+      log.exec('ROLLBACK');
+      st.notice.run(now, 'roundtrip-failed', rel, `行 ${cur.lines + 1}〜${no} を読み戻した内容が元と合わない。入れなかった`);
+      counts.problems.push(`${rel}: 読み戻した内容が元と合わないので入れなかった`);
+      return;
+    }
+    st.advance.run(end, no, sha256(buf.subarray(0, end)), Math.floor(stat.mtimeMs), now, cur.id);
+    log.exec('COMMIT');
+    counts.files++;
+    counts.lines += no - cur.lines;
+  };
+
+  const blob = (file, rel) => {
+    const stat = fs.statSync(file);
+    const seen = st.blobState.get(rel);
+    if (seen && seen.bytes === stat.size && seen.mtime_ms === Math.floor(stat.mtimeMs)) return;
+    const buf = fs.readFileSync(file);
+    const hash = sha256(buf);
+    log.exec('BEGIN IMMEDIATE');
+    const r = st.blob.run(rel, hash, buf.length, buf, now);
+    const stored = st.blobBack.get(rel, hash);
+    if (!stored || sha256(Buffer.from(stored.content)) !== hash) {
+      log.exec('ROLLBACK');
+      st.notice.run(now, 'roundtrip-failed', rel, '読み戻した内容が元と合わない。入れなかった');
+      counts.problems.push(`${rel}: 読み戻した内容が元と合わないので入れなかった`);
+      return;
+    }
+    st.setBlobState.run(rel, stat.size, Math.floor(stat.mtimeMs));
+    log.exec('COMMIT');
+    if (r.changes) counts.blobs++;
+  };
+
   const walk = (dir, relDir) => {
-    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-      const rel = path.join(relDir, ent.name);
-      const src = path.join(dir, ent.name);
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const rel = relDir ? `${relDir}/${ent.name}` : ent.name;
+      const p = path.join(dir, ent.name);
       if (ent.isDirectory()) {
         if (relDir === '' && ent.name === 'memory') continue;
-        walk(src, rel);
+        walk(p, rel);
       } else if (ent.isFile()) {
-        const dst = path.join(MIRROR, rel);
-        const s = fs.statSync(src);
-        const d = fs.existsSync(dst) ? fs.statSync(dst) : null;
-        if (d && s.size <= d.size) continue;
-        fs.mkdirSync(path.dirname(dst), { recursive: true });
-        fs.copyFileSync(src, dst);
-        copied++;
+        if (ent.name.endsWith('.jsonl')) jsonl(p, rel);
+        else blob(p, rel);
       }
     }
   };
   if (fs.existsSync(SRC)) walk(SRC, '');
-  fs.mkdirSync(MIRROR, { recursive: true });
-  fs.writeFileSync(path.join(MIRROR, '.last_mirror'), new Date().toISOString());
-  return copied;
+  return counts;
 }
 
-// ---- 取り込み ----
+// log.sqlite が壊れていないか、行が欠けたり変わったりしていないかを確かめる
+function verifyLog({ quick = false } = {}) {
+  const problems = [];
+  const checked = { sources: 0, lines: 0, blobs: 0 };
+  if (!fs.existsSync(LOG_FILE)) return { ok: false, checked, problems: ['.kb/log.sqlite がない'] };
+  let log;
+  try {
+    log = openLog(true);
+    for (const row of log.prepare(quick ? 'PRAGMA quick_check' : 'PRAGMA integrity_check').all()) {
+      const v = Object.values(row)[0];
+      if (v !== 'ok') problems.push(`SQLite の整合性: ${v}`);
+    }
+    const lines = log.prepare('SELECT line_no, raw FROM lines WHERE source_id = ? ORDER BY line_no');
+    const stat = log.prepare('SELECT count(*) AS n, coalesce(max(line_no), 0) AS max FROM lines WHERE source_id = ?');
+    for (const src of log.prepare('SELECT * FROM sources ORDER BY id').all()) {
+      checked.sources++;
+      const label = `${src.path}（世代 ${src.generation}）`;
+      const s = stat.get(src.id);
+      if (s.n !== src.lines || s.max !== src.lines) {
+        problems.push(`${label}: 行数が合わない（記録 ${src.lines}、実際 ${s.n}、最後の行番号 ${s.max}）`);
+        continue;
+      }
+      checked.lines += s.n;
+      if (quick) continue;
+      const hash = crypto.createHash('sha256');
+      let bytes = 0;
+      let expect = 1;
+      let gap = false;
+      for (const row of lines.iterate(src.id)) {
+        if (row.line_no !== expect++) gap = true;
+        const b = toBytes(row.raw);
+        hash.update(b);
+        hash.update('\n');
+        bytes += b.length + 1;
+      }
+      if (gap) problems.push(`${label}: 行番号が続いていない`);
+      else if (bytes !== src.bytes || hash.digest('hex') !== src.sha256) problems.push(`${label}: 内容のハッシュが合わない（行が変わっている）`);
+    }
+    for (const b of log.prepare(quick ? 'SELECT path, sha256, bytes, length(content) AS len, NULL AS content FROM blobs' : 'SELECT path, sha256, bytes, length(content) AS len, content FROM blobs').iterate()) {
+      checked.blobs++;
+      if (b.len !== b.bytes) problems.push(`${b.path}: 大きさが合わない`);
+      else if (!quick && sha256(Buffer.from(b.content)) !== b.sha256) problems.push(`${b.path}: 内容のハッシュが合わない`);
+    }
+  } catch (e) {
+    problems.push(`log.sqlite を読めない: ${e.message}`);
+  } finally {
+    log?.close();
+  }
+  return { ok: problems.length === 0, checked, problems };
+}
+
+function verify() {
+  const quick = args.includes('--quick');
+  const t = Date.now();
+  const r = verifyLog({ quick });
+  let backup = null;
+  if (r.ok && args.includes('--backup')) {
+    // 検査に通ったものだけを写す。途中で止まっても、前の写しは残る
+    fs.mkdirSync(path.dirname(BACKUP_FILE), { recursive: true });
+    const tmp = `${BACKUP_FILE}.tmp`;
+    fs.rmSync(tmp, { force: true });
+    const log = openLog(true);
+    log.prepare('VACUUM INTO ?').run(tmp);
+    log.close();
+    fs.renameSync(tmp, BACKUP_FILE);
+    backup = path.relative(ROOT, BACKUP_FILE);
+  }
+  const result = { at: new Date().toISOString(), quick, ...r, backup };
+  fs.mkdirSync(path.dirname(VERIFY_FILE), { recursive: true });
+  // 簡易の検査では、前回の全部の検査の日時を残す（定期の検査の間隔は、全部の検査で数える）
+  const prev = fs.existsSync(VERIFY_FILE) ? JSON.parse(fs.readFileSync(VERIFY_FILE, 'utf8')) : {};
+  result.full_at = quick ? prev.full_at ?? null : result.at;
+  fs.writeFileSync(VERIFY_FILE, `${JSON.stringify(result, null, 2)}\n`);
+  if (!args.includes('--quiet')) {
+    console.log(`${quick ? '簡易の検査' : '検査'}: 元のファイル ${r.checked.sources}、行 ${r.checked.lines}、そのほかのファイル ${r.checked.blobs}（${((Date.now() - t) / 1000).toFixed(1)} 秒）`);
+    for (const p of r.problems) console.log(`問題: ${p}`);
+    console.log(r.ok ? `問題なし${backup ? `。${backup} に写しを取った` : ''}` : `問題 ${r.problems.length} 件。写し（${path.relative(ROOT, BACKUP_FILE)}）があれば、そこから戻すことを検討する`);
+  }
+  if (!r.ok) process.exitCode = 1;
+}
+
+// log.sqlite から、元のファイルを復元する。最新の世代を元のパスに、古い世代は .gen<N> を付けて書く
+function exportLog() {
+  const out = args[1];
+  if (!out || out.startsWith('--')) {
+    console.error(`使い方: ${SELF} export <出力先のディレクトリ>`);
+    process.exitCode = 2;
+    return;
+  }
+  if (!fs.existsSync(LOG_FILE)) {
+    console.error('.kb/log.sqlite がない');
+    process.exitCode = 1;
+    return;
+  }
+  const log = openLog(true);
+  const lines = log.prepare('SELECT raw FROM lines WHERE source_id = ? ORDER BY line_no');
+  const latest = new Map(log.prepare('SELECT path, max(generation) AS g FROM sources GROUP BY path').all().map((r) => [r.path, r.g]));
+  let n = 0;
+  for (const src of log.prepare('SELECT * FROM sources ORDER BY id').all()) {
+    const file = path.join(out, src.generation === latest.get(src.path) ? src.path : `${src.path}.gen${src.generation}`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const fd = fs.openSync(file, 'w');
+    for (const row of lines.iterate(src.id)) {
+      fs.writeSync(fd, toBytes(row.raw));
+      fs.writeSync(fd, '\n');
+    }
+    fs.closeSync(fd);
+    n++;
+  }
+  // そのほかのファイルは、最後に入れた版を書く
+  for (const b of log.prepare('SELECT path, content FROM blobs WHERE id IN (SELECT max(id) FROM blobs GROUP BY path)').iterate()) {
+    const file = path.join(out, b.path);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, Buffer.from(b.content));
+    n++;
+  }
+  log.close();
+  console.log(`${n} ファイルを ${out} に書いた`);
+}
+
+// ---- 索引（events.sqlite）への取り込み ----// ---- 取り込み ----
 
 function openDb(readOnly = false) {
   if (readOnly) return new DatabaseSync(DB_FILE, { readOnly: true });
@@ -140,15 +386,15 @@ function flatten(text) {
 const blockText = (content) =>
   typeof content === 'string' ? content : Array.isArray(content) ? content.filter((b) => b?.type === 'text').map((b) => b.text).join('\n') : '';
 
-// 大きな結果は Claude Code が別のファイルに逃がし、ログには置き場所だけを残す。写しの中から読み戻す
-function restorePersisted(text) {
+// 大きな結果は Claude Code が別のファイルに逃がし、ログには置き場所だけを残す。log.sqlite の blobs から読み戻す
+function restorePersisted(text, blobOf) {
   const m = text.match(/Full output saved to: (\S+)/);
   if (!m || !text.includes('persisted-output')) return text;
-  const parts = m[1].split(path.sep);
+  const parts = m[1].split(/[\\/]/);
   const at = parts.lastIndexOf('tool-results');
   if (at < 1) return text;
-  const file = path.join(MIRROR, ...parts.slice(at - 1));
-  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : text;
+  const row = blobOf.get(parts.slice(at - 1).join('/'));
+  return row ? Buffer.from(row.content).toString('utf8') : text;
 }
 
 const jsonOr = (text) => {
@@ -201,12 +447,14 @@ const REBUILD_RAW = `
   INSERT INTO raw_search SELECT 'slack-thread', 'slack:' || channel_id || '/' || thread_ts, 'スレッド ' || channel_id || ' ' || thread_ts, substr(fetched_at, 1, 10), text FROM slack_threads;
   INSERT INTO raw_search SELECT 'drive', 'https://drive.google.com/open?id=' || file_id, title, substr(fetched_at, 1, 10), text FROM drive_docs;`;
 
-function ingest(db) {
+function ingest(db, log) {
   const st = {
     offset: db.prepare('SELECT offset FROM files WHERE path = ?'),
     setOffset: db.prepare('INSERT INTO files (path, offset) VALUES (?, ?) ON CONFLICT(path) DO UPDATE SET offset = excluded.offset'),
     event: db.prepare('INSERT OR IGNORE INTO events (session_id, agent, ts, type, tool, tool_use_id, uuid, block, chars, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     fts: db.prepare('INSERT INTO events_fts (rowid, text) VALUES (?, ?)'),
+    blobOf: log.prepare('SELECT content FROM blobs WHERE path = ? ORDER BY id DESC LIMIT 1'),
+    lines: log.prepare('SELECT id, raw FROM lines WHERE id > ? ORDER BY id LIMIT 2000'),
     toolOf: db.prepare("SELECT tool, text FROM events WHERE tool_use_id = ? AND type = 'tool_use' LIMIT 1"),
     title: db.prepare('INSERT INTO session_titles (session_id, title) VALUES (?, ?) ON CONFLICT(session_id) DO UPDATE SET title = excluded.title'),
     slack: db.prepare(`INSERT INTO slack_messages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -244,31 +492,19 @@ function ingest(db) {
     }
   };
 
-  const files = [];
-  const walk = (dir) => {
-    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-      const p = path.join(dir, ent.name);
-      if (ent.isDirectory()) walk(p);
-      else if (ent.name.endsWith('.jsonl')) files.push(p);
-    }
-  };
-  if (fs.existsSync(MIRROR)) walk(MIRROR);
-
-  for (const file of files.sort()) {
-    const rel = path.relative(MIRROR, file);
-    const size = fs.statSync(file).size;
-    const from = st.offset.get(rel)?.offset ?? 0;
-    if (size <= from) continue;
-    const buf = Buffer.alloc(size - from);
-    const fd = fs.openSync(file, 'r');
-    fs.readSync(fd, buf, 0, buf.length, from);
-    fs.closeSync(fd);
-    // 書きかけの最後の行は次回に回す
-    const end = buf.lastIndexOf(0x0a);
-    if (end < 0) continue;
+  // log.sqlite の行を、入れた順にたどる。どこまで見たかは files の '(log)' に持つ。
+  // 同じ ID（uuid とブロックの番号）のイベントは、最初に見た版だけを索引に入れる。再開したセッションの重複を除くため。
+  // 元のファイルが書き換わって同じ ID で中身が違う行は、索引には入らず、log.lines からだけ引ける
+  const KEY = '(log)';
+  let last = st.offset.get(KEY)?.offset ?? 0;
+  const pending = new Map(); // この実行の中で見た tool_use
+  for (;;) {
+    const rows = st.lines.all(last);
+    if (rows.length === 0) break;
     db.exec('BEGIN IMMEDIATE');
-    const pending = new Map(); // このファイルの中で見た tool_use
-    for (const line of buf.subarray(0, end).toString('utf8').split('\n')) {
+    for (const row of rows) {
+      last = row.id;
+      const line = typeof row.raw === 'string' ? row.raw : Buffer.from(row.raw).toString('utf8');
       if (!line.includes('"type":"user"') && !line.includes('"type":"assistant"') && !line.includes('-title"')) continue;
       const d = jsonOr(line);
       if (!d) continue;
@@ -292,19 +528,19 @@ function ingest(db) {
         } else if (b?.type === 'tool_result') {
           let use = pending.get(b.tool_use_id);
           if (!use) {
-            const row = st.toolOf.get(b.tool_use_id);
-            if (row) use = { tool: row.tool, input: jsonOr(row.text) };
+            const found = st.toolOf.get(b.tool_use_id);
+            if (found) use = { tool: found.tool, input: jsonOr(found.text) };
           }
           const tool = use?.tool ?? null;
-          const text = restorePersisted(blockText(b.content));
+          const text = restorePersisted(blockText(b.content), st.blobOf);
           if (tool && isRawTool(tool)) raw(d, tool, use.input, text);
           add(d, i, 'tool_result', tool, b.tool_use_id, flatten(text), tool && isRawTool(tool) ? 0 : CAP.tool_result);
         }
       });
     }
-    st.setOffset.run(rel, from + end + 1);
+    st.setOffset.run(KEY, last);
     db.exec('COMMIT');
-    counts.files++;
+    counts.files += rows.length;
   }
 
   if (counts.events > 0 || counts.files > 0) db.exec(`BEGIN IMMEDIATE; ${REBUILD_SESSIONS} COMMIT;`);
@@ -314,17 +550,33 @@ function ingest(db) {
 
 function sync() {
   const t = Date.now();
-  // 元の場所も写しもなければ、何も作らない（計測用のコピーやテストのワークスペース）
-  if (!fs.existsSync(SRC) && !fs.existsSync(MIRROR)) return;
-  const copied = mirror();
+  // 元の場所も正本もなければ、何も作らない（計測用のコピーやテストのワークスペース）
+  if (!fs.existsSync(SRC) && !fs.existsSync(LOG_FILE)) return;
+  const log = openLog();
+  const l = ingestLog(log);
   const db = openDb();
-  const c = ingest(db);
+  const c = ingest(db, log);
   db.close();
-  if (!args.includes('--quiet')) console.log(`.kb/sessions に ${copied} ファイルを写し、${c.files} ファイルから ${c.events} イベントを足した（${((Date.now() - t) / 1000).toFixed(1)} 秒）`);
+  log.close();
+  fs.writeFileSync(SYNC_STAMP, new Date().toISOString());
+  if (!args.includes('--quiet')) {
+    console.log(`log.sqlite に ${l.files} ファイルから ${l.lines} 行と、そのほかのファイル ${l.blobs} 個を入れ、索引に ${c.events} イベントを足した（${((Date.now() - t) / 1000).toFixed(1)} 秒）`);
+    for (const p of l.problems) console.log(`問題: ${p}`);
+  }
+  if (l.problems.length) process.exitCode = 1;
+  // 前回の全部の検査から日が経っていたら、検査して写しを取る（フックがバックグラウンドで呼ぶ）
+  if (args.includes('--auto-verify')) {
+    const prev = fs.existsSync(VERIFY_FILE) ? JSON.parse(fs.readFileSync(VERIFY_FILE, 'utf8')) : {};
+    const age = prev.full_at ? (Date.now() - Date.parse(prev.full_at)) / 86400000 : Infinity;
+    if (age > VERIFY_DAYS) {
+      args.push('--backup');
+      verify();
+    }
+  }
 }
 
 // 指定した日以降のイベントと原文を索引から消す。計測（kb-bench.sh）で、質問より前のログだけを残すために使う。
-// 写し（.kb/sessions/）がある場所では使わない（次の sync で戻らないので、索引だけが欠ける）
+// 正本（.kb/log.sqlite）がある場所では使わない。計測用のコピーには索引だけを置くので、消しても戻らない
 function trim() {
   const cutoff = args[1];
   if (!/^\d{4}-\d{2}-\d{2}$/.test(cutoff ?? '')) {
@@ -332,8 +584,8 @@ function trim() {
     process.exitCode = 2;
     return;
   }
-  if (fs.existsSync(MIRROR)) {
-    console.error('.kb/sessions がある場所では trim しない。計測用のコピーに対して使う');
+  if (fs.existsSync(LOG_FILE)) {
+    console.error('.kb/log.sqlite がある場所では trim しない。計測用のコピーに対して使う');
     process.exitCode = 1;
     return;
   }
@@ -360,7 +612,12 @@ function printRows(rows) {
 }
 
 function need() {
-  if (fs.existsSync(DB_FILE)) return openDb(true);
+  if (fs.existsSync(DB_FILE)) {
+    const d = openDb(true);
+    // 元の行（log.lines、log.sources、log.blobs）も同じ接続から引けるようにする
+    if (fs.existsSync(LOG_FILE)) d.prepare('ATTACH DATABASE ? AS log').run(LOG_FILE);
+    return d;
+  }
   console.error(`.kb/events.sqlite がない。${SELF} sync を実行する`);
   process.exitCode = 1;
   return null;
@@ -373,6 +630,14 @@ function describe() {
     const cols = d.prepare(`PRAGMA table_info(${name})`).all().map((c) => c.name);
     console.log(`${name}（${d.prepare(`SELECT count(*) AS n FROM ${name}`).get().n} 行）: ${cols.join(', ')}`);
     if (TABLE_NOTES[name]) console.log(`  ${TABLE_NOTES[name]}`);
+  }
+  if (fs.existsSync(LOG_FILE)) {
+    const n = d.prepare('SELECT (SELECT count(*) FROM log.sources) AS s, (SELECT count(*) FROM log.lines) AS l, (SELECT count(*) FROM log.blobs) AS b, (SELECT count(*) FROM log.notices) AS n').get();
+    console.log(`\n正本（.kb/log.sqlite。query では log.<表> で引く）`);
+    console.log(`log.sources（${n.s} 行）: id, path, generation, bytes, lines, sha256, mtime_ms, first_seen, last_ingested\n  取り込んだ jsonl。書き換わったファイルは世代を分けて残す`);
+    console.log(`log.lines（${n.l} 行）: id, source_id, line_no, raw\n  jsonl の1行をそのまま。raw は JSON なので json_extract(raw, '$.message.usage') のように引ける`);
+    console.log(`log.blobs（${n.b} 行）: id, path, sha256, bytes, content, first_seen\n  jsonl 以外のファイル（別に逃がされた大きなツール結果など）`);
+    console.log(`log.notices（${n.n} 行）: id, at, kind, path, detail\n  取り込みで気づいた異常（元のファイルの書き換わり、読み戻しの不一致）`);
   }
   const span = d.prepare('SELECT min(ts) AS a, max(ts) AS b FROM events').get();
   console.log(`\n期間: ${span.a ?? '-'} 〜 ${span.b ?? '-'}`);
@@ -476,9 +741,9 @@ function read() {
   console.log(`(${rows.length} 件${rows.length ? `。続きは --from ${rows.at(-1).id + 1}` : ''})`);
 }
 
-const COMMANDS = { sync, describe, search, query, sessions, read, trim };
+const COMMANDS = { sync, describe, search, query, sessions, read, trim, verify, export: exportLog };
 if (COMMANDS[cmd]) COMMANDS[cmd]();
 else {
-  console.error(`使い方: ${SELF} sync | describe | search <語>... | query "<SELECT 文>" | sessions | read <セッション ID>`);
+  console.error(`使い方: ${SELF} sync | describe | search <語>... | query "<SELECT 文>" | sessions | read <セッション ID> | verify [--backup] | export <出力先>`);
   process.exitCode = 2;
 }

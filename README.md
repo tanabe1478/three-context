@@ -18,14 +18,17 @@ The evidence is in `research/` and the design decisions are in `docs/design.md`.
 
 ## What is the source of truth
 
-SQLite is never the source of truth. Both databases are derived, are not version-controlled, and can be deleted and rebuilt.
+There are three SQLite files, and they play different roles. None of them is version-controlled.
+
+- `.kb/log.sqlite` is the source of truth for agent session logs. It is append-only, checked for corruption, and backed up. Do not delete it.
+- `.kb/kb.sqlite` and `.kb/events.sqlite` are derived indexes. They can be deleted and rebuilt.
 
 | Kind of knowledge | Source of truth | Derived from it |
 |---|---|---|
 | Settled knowledge (ADRs, reference, records, lessons) | Markdown in the workspace, written and approved by people | `.kb/kb.sqlite` |
 | Summaries and extractions (decision logs, digests, meeting summaries) | The originals they were made from. The Markdown is an index to them | `.kb/kb.sqlite` |
-| Agent sessions (messages, tool calls, tool results) | The session log files copied to `.kb/sessions/` | `.kb/events.sqlite` |
-| Chat and documents the agent has read | The external service. Locally, the tool results in the session logs | Tables in `.kb/events.sqlite` |
+| Agent sessions (messages, tool calls, tool results) | `.kb/log.sqlite`, which stores every line of the session logs byte for byte | `.kb/events.sqlite` |
+| Chat and documents the agent has read | The external service. Locally, the tool results in `.kb/log.sqlite` | Tables in `.kb/events.sqlite` |
 | Material brought in by connectors | The external service. Locally, the connector's cache | `.kb/kb.sqlite` |
 
 ## Layout
@@ -61,6 +64,17 @@ Then do the following by hand.
 
 The workspace root is resolved in this order: `--root`, the `THREE_CONTEXT_ROOT` environment variable, the nearest ancestor of the working directory that contains `three-context.config.json`, then the working directory. It does not depend on where the tools are placed.
 
+## Keeping session logs intact
+
+Claude Code deletes session logs after 30 days, and a log file can be rewritten or cut short while it is being copied. `.kb/log.sqlite` is built so that damage does not go unnoticed.
+
+- Every line is stored byte for byte. Lines that are not valid UTF-8 are stored as they are.
+- After each import, the stored lines are read back and their SHA-256 is compared with the source bytes. If they differ, nothing is stored.
+- The tables are append-only. SQLite rejects updates and deletes.
+- If a source file was rewritten or became shorter, it is not overwritten. The whole file is stored again as a new generation and the event is recorded.
+- `events.mjs verify` checks SQLite integrity and the per-file hash and line count. The hook runs it once a week and, only when it passes, takes a backup (`.kb/backup/log.sqlite`). A failed check or a recorded anomaly is reported at session start.
+- `events.mjs export <dir>` restores the original files byte for byte.
+
 ## Connectors
 
 Importing external material (document services, issue trackers, and so on) is not part of the core. Put a connector module in your workspace and register it in the config, and it becomes part of sync, indexing, and the operational thresholds. The interface is described in `docs/connectors.md` and a sample is in `templates/connector-example.mjs`.
@@ -75,13 +89,16 @@ node three-context/tools/kb.mjs ops                     # things that need atten
 node three-context/tools/kb.mjs access                  # zero-hit searches and frequently hit documents
 node three-context/tools/events.mjs search <term>...    # past sessions
 node three-context/tools/events.mjs read <session id>
+node three-context/tools/events.mjs query "SELECT ..."   # original lines are in log.lines (raw is one JSON line)
+node three-context/tools/events.mjs verify --backup     # check the log store and take a backup
+node three-context/tools/events.mjs export <dir>        # restore the original log files
 ```
 
 Set `KB_EVENTS=0` to leave the session-log index detached, and `KB_ACCESS_LOG=0` to stop recording access.
 
 ## About the data it handles
 
-- `.kb/` holds a copy of the session logs and the tool results inside them (original chat and document text). Do not put it under version control or share it.
+- `.kb/` holds the session logs and the tool results inside them (original chat and document text). Do not put it under version control or share it.
 - Do not write names specific to an adopting workspace (people, customers, channels, repositories) in this repository.
 
 ## Language

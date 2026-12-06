@@ -18,14 +18,17 @@
 
 ## 何が正本か
 
-SQLite は、どの場合も正本ではない。2つのデータベースはどちらも派生物で、git 管理せず、消しても作り直せる。
+SQLite のファイルは3つあり、役割が違う。どれも git 管理しない。
+
+- `.kb/log.sqlite` は、エージェントのセッションログの正本。追記だけで、壊れていないかを検査し、写しを取る。消さない
+- `.kb/kb.sqlite` と `.kb/events.sqlite` は、派生物の索引。消しても作り直せる
 
 | 知識の種類 | 正本 | そこから作るもの |
 |---|---|---|
 | 確定した知見（ADR、reference、records、lessons） | ワークスペースの Markdown。人が書き、承認する | `.kb/kb.sqlite` |
 | 要約と抽出（決定ログ、月次要約、会議の要約） | そのもとになった原文。Markdown は原文への索引 | `.kb/kb.sqlite` |
-| エージェントのセッション（発言、ツールの呼び出しと結果） | `.kb/sessions/` に写したセッションログのファイル | `.kb/events.sqlite` |
-| エージェントが読んだチャットと文書 | 外部のサービス。手元では、セッションログの中のツールの結果 | `.kb/events.sqlite` の表 |
+| エージェントのセッション（発言、ツールの呼び出しと結果） | `.kb/log.sqlite`。セッションログの行を1バイトも変えずに持つ | `.kb/events.sqlite` |
+| エージェントが読んだチャットと文書 | 外部のサービス。手元では、`.kb/log.sqlite` の中のツールの結果 | `.kb/events.sqlite` の表 |
 | コネクタで取り込んだ資料 | 外部のサービス。手元では、コネクタの cache | `.kb/kb.sqlite` |
 
 ## 構成
@@ -61,6 +64,17 @@ node three-context/tools/install.mjs --hooks kb,slack-decisions   # Slack の日
 
 ワークスペースのルートは、`--root`、環境変数 `THREE_CONTEXT_ROOT`、作業ディレクトリから上にたどって最初に `three-context.config.json` がある場所、作業ディレクトリ、の順で決まる。ツールの置き場所には依存しない。
 
+## セッションログを壊さずに持つ
+
+Claude Code はセッションログを 30 日で消す。ログのファイルは、取り込みの最中に書き換わったり、途中で切れたりすることがある。`.kb/log.sqlite` は、壊れたことに気づけるように作ってある。
+
+- 行は1バイトも変えずに入れる。UTF-8 として読めない行も、そのまま入れる
+- 取り込みのたびに、入れた行を読み戻し、元のバイト列と SHA-256 を突き合わせる。合わなければ入れない
+- 表は追記だけ。更新と削除は SQLite が拒む
+- 元のファイルが書き換わったり縮んだりしていたら、上書きしない。別の世代として全体を入れ直し、そのことを記録する
+- `events.mjs verify` が、SQLite の整合性と、ファイルごとのハッシュと行数を確かめる。フックが週に1回実行し、通ったときだけ写し（`.kb/backup/log.sqlite`）を取る。検査の失敗と、記録した異常は、セッションの開始時に知らせる
+- `events.mjs export <出力先>` で、元のファイルをバイト単位で復元できる
+
 ## コネクタ
 
 外部の資料（文書サービス、issue トラッカーなど）の取り込みは、本体に含めていない。導入先のワークスペースにコネクタのモジュールを置き、設定に登録すると、同期・索引・運用の目安に組み込まれる。仕様は `docs/connectors.ja.md`、見本は `templates/connector-example.mjs`。
@@ -75,13 +89,16 @@ node three-context/tools/kb.mjs ops                     # 対応が要るもの
 node three-context/tools/kb.mjs access                  # 0 件だった検索と、よく当たる資料
 node three-context/tools/events.mjs search <語>...      # 過去のセッション
 node three-context/tools/events.mjs read <セッション ID>
+node three-context/tools/events.mjs query "SELECT ..."   # 元の行は log.lines（raw が JSON の1行）
+node three-context/tools/events.mjs verify --backup     # 正本を検査して写しを取る
+node three-context/tools/events.mjs export <出力先>     # 元のログのファイルを復元する
 ```
 
 `KB_EVENTS=0` でセッションログの索引をつながず、`KB_ACCESS_LOG=0` で利用を記録しない。
 
 ## 扱う情報について
 
-- `.kb/` には、セッションログの写しと、そこに含まれるツールの結果（チャットや文書の原文）が入る。git 管理せず、外に出さない
+- `.kb/` には、セッションログと、そこに含まれるツールの結果（チャットや文書の原文）が入る。git 管理せず、外に出さない
 - このリポジトリには、導入先の固有の名前（人名、顧客名、チャンネル、リポジトリ名）を書かない
 
 ## 状態

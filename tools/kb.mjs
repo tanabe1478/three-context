@@ -14,7 +14,7 @@
 // .kb/kb.sqlite は Markdown から作る派生物で、git 管理しない。sql と search は、元のファイルが
 // 新しくなっていれば作り直してから実行する。
 //
-// events.mjs と .kb/events.sqlite（Claude Code のセッションログ、Slack と Drive の原文）があれば、
+// events.mjs と .kb/events.sqlite（Claude Code のセッションログの索引、Slack と Drive の原文）があれば、
 // sql では同じ接続につなぎ、search では原文も引く。環境変数 KB_EVENTS=0 でつながない（計測であり・なしを比べるため）。
 // search と sql の実行は .kb/access.jsonl に記録する。KB_ACCESS_LOG=0 で記録しない。
 //
@@ -58,7 +58,8 @@ const OPS = {
   markdownFiles: 2000, // 知識層の Markdown がこれを超えた
   dbBytes: 1024 ** 3, // 索引がこれを超えた
   zeroHitSearches: 10, // 0 件だった検索が、前回見た日（access_reviewed）より後にこれ以上
-  mirrorDays: 7, // セッションログの写しがこれより古い。Claude Code は 30 日でログを消す
+  mirrorDays: 7, // セッションログの取り込みがこれより古い。Claude Code は 30 日でログを消す
+  verifyDays: 14, // セッションログの正本（.kb/log.sqlite）の検査がこれより古い
   eventsBytes: 2 * 1024 ** 3, // セッションログの索引がこれを超えた
   maintainDays: 30, // 前回の手入れ（/kb-maintain。research/eval/state.json の maintained）からこれより経った
   rethinkDays: 90, // 前回の仕組みの見直し（/kb-rethink。同じく rethought）からこれより経った
@@ -472,7 +473,9 @@ function ensureDb() {
 
 const EVENTS_TOOL = path.join(TOOLS, 'events.mjs');
 const EVENTS_DB = path.join(ROOT, '.kb', 'events.sqlite');
-const MIRROR_STAMP = path.join(ROOT, '.kb', 'sessions', '.last_mirror');
+const SYNC_STAMP = path.join(ROOT, '.kb', 'events.last_sync');
+const LOG_DB = path.join(ROOT, '.kb', 'log.sqlite');
+const VERIFY_FILE = path.join(ROOT, '.kb', 'events.verify.json');
 const RAW_KINDS = ['slack', 'slack-thread', 'drive'];
 
 function attachEvents(d) {
@@ -685,9 +688,30 @@ function opsFindings() {
   if (fs.existsSync(DB_FILE) && fs.statSync(DB_FILE).size > OPS.dbBytes) out.push(`ops: 索引が ${(fs.statSync(DB_FILE).size / 1024 ** 3).toFixed(1)}GB ある。全文検索に入れる本文を見直す`);
 
   // セッションログと利用の記録
-  if (fs.existsSync(MIRROR_STAMP)) {
-    const d = ageDays(Date.parse(fs.readFileSync(MIRROR_STAMP, 'utf8').trim()));
-    if (d > OPS.mirrorDays) out.push(`ops: セッションログの写しが ${d} 日前のまま。Claude Code は 30 日でログを消すので、${tool('events.mjs')} sync を実行する`);
+  if (fs.existsSync(SYNC_STAMP)) {
+    const d = ageDays(Date.parse(fs.readFileSync(SYNC_STAMP, 'utf8').trim()));
+    if (d > OPS.mirrorDays) out.push(`ops: セッションログの取り込みが ${d} 日前のまま。Claude Code は 30 日でログを消すので、${tool('events.mjs')} sync を実行する`);
+  }
+  // 正本（log.sqlite）が壊れていないか。検査の結果と、取り込みで気づいた異常を知らせる
+  if (fs.existsSync(LOG_DB)) {
+    let v = null;
+    try {
+      v = JSON.parse(fs.readFileSync(VERIFY_FILE, 'utf8'));
+    } catch {
+      // 検査をしたことがない
+    }
+    if (v && v.ok === false) out.push(`ops: セッションログの正本（.kb/log.sqlite）の検査で問題が ${v.problems?.length ?? '?'} 件あった（${v.at?.slice(0, 10)}）。${tool('events.mjs')} verify で確かめ、直らなければ .kb/backup/log.sqlite から戻す`);
+    else if (!v?.full_at) out.push(`ops: セッションログの正本（.kb/log.sqlite）を検査したことがない。${tool('events.mjs')} verify --backup を実行する`);
+    else if (ageDays(Date.parse(v.full_at)) > OPS.verifyDays) out.push(`ops: セッションログの正本の検査が ${ageDays(Date.parse(v.full_at))} 日前のまま。${tool('events.mjs')} verify --backup を実行する`);
+    try {
+      const log = new DatabaseSync(LOG_DB, { readOnly: true });
+      const since = isDate(state.maintained) ? state.maintained : '0000';
+      const n = log.prepare('SELECT count(*) AS n FROM notices WHERE substr(at, 1, 10) > ?').get(since).n;
+      log.close();
+      if (n > 0) out.push(`ops: セッションログの取り込みで異常が ${n} 件あった（元のファイルの書き換わり、読み戻しの不一致）。${tool('events.mjs')} query "SELECT at, kind, path, detail FROM log.notices ORDER BY id DESC LIMIT 20" で見る`);
+    } catch (e) {
+      out.push(`ops: セッションログの正本（.kb/log.sqlite）を開けない: ${e.message}`);
+    }
   }
   if (fs.existsSync(EVENTS_DB) && fs.statSync(EVENTS_DB).size > OPS.eventsBytes) out.push(`ops: セッションログの索引が ${(fs.statSync(EVENTS_DB).size / 1024 ** 3).toFixed(1)}GB ある。events.mjs の CAP（全文検索に入れる上限）を見直す`);
   const zero = zeroHitSearches(state.access_reviewed);

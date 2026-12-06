@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const EVENTS = path.join(DIR, 'events.mjs');
@@ -64,12 +65,16 @@ function kb(env, ...a) {
   return { code: r.status, out: r.stdout + r.stderr };
 }
 
-test('sync はログを写し、発言・ツールの呼び出しと結果を取り込む。memory は写さない', () => {
+test('sync はログを正本に入れ、発言・ツールの呼び出しと結果を索引に取り込む。memory は入れない', () => {
   const env = setup();
   const r = ev(env, 'sync');
   assert.equal(r.code, 0, r.out);
-  assert.ok(fs.existsSync(path.join(env.root, '.kb', 'sessions', `${SID}.jsonl`)));
-  assert.ok(!fs.existsSync(path.join(env.root, '.kb', 'sessions', 'memory')));
+  assert.match(r.out, /2 ファイルから 13 行と、そのほかのファイル 1 個/);
+  assert.match(ev(env, 'query', 'SELECT path, generation, lines FROM log.sources ORDER BY path').out, new RegExp(`${SID}\\.jsonl\\t1\\t12\\n${SID}/subagents/agent-abc\\.jsonl\\t1\\t1`));
+  assert.match(ev(env, 'query', 'SELECT path FROM log.blobs').out, new RegExp(`${SID}/tool-results/big\\.txt`));
+  assert.match(ev(env, 'query', "SELECT (SELECT count(*) FROM log.sources WHERE path LIKE 'memory%') + (SELECT count(*) FROM log.blobs WHERE path LIKE 'memory%') AS n").out, /^n\n0\n/);
+  // 索引に入れない種類の行も、正本には入っていて、JSON として引ける
+  assert.match(ev(env, 'query', "SELECT json_extract(raw, '$.type') AS t, length(raw) AS n FROM log.lines WHERE json_extract(raw, '$.type') = 'api-request-blob'").out, /api-request-blob\t\d+/);
   const q = ev(env, 'query', 'SELECT type, tool, agent, chars, length(text) AS kept FROM events ORDER BY id');
   assert.match(q.out, /user\t\t\t14\t14/);
   assert.match(q.out, /tool_result\tBash\t\t30000\t20000/, '長い結果は上限で切り、元の長さを残す');
@@ -92,11 +97,14 @@ test('2回目の sync は増えた分だけを足し、同じイベントを重�
   const env = setup();
   ev(env, 'sync');
   const before = ev(env, 'query', 'SELECT count(*) AS n FROM events').out;
-  assert.match(ev(env, 'sync').out, /0 ファイルから 0 イベント/);
+  assert.match(ev(env, 'sync').out, /0 ファイルから 0 行.*索引に 0 イベント/);
   fs.appendFileSync(path.join(env.src, `${SID}.jsonl`), line(base('u9', 'user', '続きの依頼')) + '{"type":"user","uuid":"u10","書きかけ');
-  assert.match(ev(env, 'sync').out, /1 ファイルから 1 イベント/);
+  assert.match(ev(env, 'sync').out, /1 ファイルから 1 行.*索引に 1 イベント/);
   assert.notEqual(ev(env, 'query', 'SELECT count(*) AS n FROM events').out, before);
-  // 元のログが消えても、写しと索引は残る
+  // 書きかけの行は、続きが書かれてから入る
+  fs.appendFileSync(path.join(env.src, `${SID}.jsonl`), '":"x"}\n');
+  assert.match(ev(env, 'sync').out, /1 ファイルから 1 行/);
+  // 元のログが消えても、正本と索引は残る
   fs.rmSync(env.src, { recursive: true });
   assert.equal(ev(env, 'sync').code, 0);
   assert.match(ev(env, 'search', '続きの依頼').out, /続きの依頼/);
@@ -165,15 +173,105 @@ test('search と sql の実行を記録し、access と ops が 0 件だった�
   assert.equal(fs.readFileSync(path.join(env.root, '.kb', 'access.jsonl'), 'utf8').trim().split('\n').length, 14 - 1);
 });
 
-test('ops はセッションログの写しが古いと知らせる', () => {
+test('export は、元のファイルをバイト単位で復元する', () => {
   const env = setup();
-  ev(env, 'sync');
-  fs.writeFileSync(path.join(env.root, '.kb', 'sessions', '.last_mirror'), '2026-11-01T00:00:00.000Z');
-  // sync が写しの日時を更新しないよう、索引をつながずに確かめる
-  assert.match(kb({ ...env, vars: { KB_EVENTS: '0' } }, 'ops').out, /セッションログの写しが 9 日前のまま/);
+  // UTF-8 として読めないバイト列と、空の行も、そのまま戻る
+  fs.appendFileSync(path.join(env.src, `${SID}.jsonl`), Buffer.concat([Buffer.from('{"bin":"'), Buffer.from([0xff, 0xfe, 0x80]), Buffer.from('"}\n\n{"type":"x"}\n')]));
+  assert.equal(ev(env, 'sync').code, 0);
+  const out = path.join(env.root, 'restored');
+  assert.equal(ev(env, 'export', out).code, 0);
+  for (const rel of [`${SID}.jsonl`, `${SID}/subagents/agent-abc.jsonl`, `${SID}/tool-results/big.txt`]) {
+    assert.ok(fs.readFileSync(path.join(out, rel)).equals(fs.readFileSync(path.join(env.src, rel))), rel);
+  }
+  assert.match(ev(env, 'query', 'SELECT typeof(raw) AS t, count(*) AS n FROM log.lines GROUP BY 1 ORDER BY 1').out, /blob\t1\ntext\t\d+/);
 });
 
-test('trim は写しのある場所では動かない', () => {
+test('元のファイルが書き換わっていたら、上書きせず別の世代として入れ直し、知らせる', () => {
+  const env = setup();
+  ev(env, 'sync');
+  const file = path.join(env.src, `${SID}.jsonl`);
+  const before = fs.readFileSync(file);
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('認証コードの有効期間を調べて', '認証コードの桁数を調べて'));
+  const r = ev(env, 'sync');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /元のファイルが書き換わっていた。世代 2 として入れ直した/);
+  assert.match(ev(env, 'query', `SELECT generation, lines FROM log.sources WHERE path = '${SID}.jsonl' ORDER BY generation`).out, /1\t12\n2\t12/);
+  assert.match(ev(env, 'query', 'SELECT kind FROM log.notices').out, /rewritten/);
+  // 前の世代も、新しい世代も、復元できる
+  const out = path.join(env.root, 'restored');
+  ev(env, 'export', out);
+  assert.ok(fs.readFileSync(path.join(out, `${SID}.jsonl.gen1`)).equals(before));
+  assert.ok(fs.readFileSync(path.join(out, `${SID}.jsonl`)).equals(fs.readFileSync(file)));
+  // 索引は、同じ ID のイベントを最初の版だけ持つ。書き換わった後の版は、正本から引ける
+  assert.match(ev(env, 'search', '有効期間を調べて').out, /\(1 行\)/);
+  assert.match(ev(env, 'query', "SELECT s.generation FROM log.lines l JOIN log.sources s ON s.id = l.source_id WHERE l.raw LIKE '%桁数を調べて%'").out, /^generation\n2\n/);
+  assert.match(kb(env, 'ops').out, /セッションログの取り込みで異常が 1 件あった/);
+  assert.equal(ev(env, 'verify').code, 0);
+});
+
+test('verify は行の改変と欠けを見つけ、通ったときだけ写しを取る。正本は追記しかできない', () => {
+  const env = setup();
+  ev(env, 'sync');
+  assert.match(kb(env, 'ops').out, /検査したことがない/);
+  let r = ev(env, 'verify', '--backup');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /元のファイル 2、行 13、そのほかのファイル 1/);
+  assert.match(r.out, /問題なし。\.kb\/backup\/log\.sqlite に写しを取った/);
+  assert.doesNotMatch(kb(env, 'ops').out, /検査/);
+  const backup = path.join(env.root, '.kb', 'backup', 'log.sqlite');
+  const stamp = fs.statSync(backup).mtimeMs;
+
+  const logFile = path.join(env.root, '.kb', 'log.sqlite');
+  let db = new DatabaseSync(logFile);
+  assert.throws(() => db.exec("UPDATE lines SET raw = 'x' WHERE id = 2"), /追記だけ/);
+  assert.throws(() => db.exec('DELETE FROM lines WHERE id = 2'), /追記だけ/);
+  assert.throws(() => db.exec('DELETE FROM blobs'), /追記だけ/);
+  // 守りを外して書き換える（ファイルが壊れた場合の代わり）
+  db.exec("DROP TRIGGER lines_no_update; UPDATE lines SET raw = replace(raw, '有効期間', '有効期限') WHERE raw LIKE '%有効期間%'");
+  db.close();
+  r = ev(env, 'verify', '--backup');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /内容のハッシュが合わない（行が変わっている）/);
+  assert.equal(fs.statSync(backup).mtimeMs, stamp, '検査に通らなければ、前の写しを上書きしない');
+  assert.match(kb(env, 'ops').out, /検査で問題が 1 件あった/);
+
+  db = new DatabaseSync(logFile);
+  db.exec('DROP TRIGGER lines_no_delete; DELETE FROM lines WHERE id = 5');
+  db.close();
+  assert.match(ev(env, 'verify', '--quick').out, /行数が合わない（記録 12、実際 11/);
+});
+
+test('sync --auto-verify は、検査から日が経っていれば検査して写しを取る', () => {
+  const env = setup();
+  const r = ev(env, 'sync', '--auto-verify');
+  assert.match(r.out, /問題なし。\.kb\/backup\/log\.sqlite に写しを取った/);
+  assert.doesNotMatch(ev(env, 'sync', '--auto-verify').out, /検査/);
+  const f = path.join(env.root, '.kb', 'events.verify.json');
+  fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), full_at: '2026-01-01T00:00:00.000Z' }));
+  assert.match(kb(env, 'ops').out, /セッションログの正本の検査が \d+ 日前のまま/);
+  assert.match(ev(env, 'sync', '--auto-verify').out, /問題なし/);
+});
+
+test('索引を消しても、正本から作り直せる', () => {
+  const env = setup();
+  ev(env, 'sync');
+  fs.rmSync(env.src, { recursive: true });
+  const before = ev(env, 'query', 'SELECT count(*) AS n FROM events').out;
+  for (const f of ['events.sqlite', 'events.sqlite-wal', 'events.sqlite-shm']) fs.rmSync(path.join(env.root, '.kb', f), { force: true });
+  assert.match(ev(env, 'sync').out, /0 ファイルから 0 行.*索引に \d+ イベント/);
+  assert.equal(ev(env, 'query', 'SELECT count(*) AS n FROM events').out, before);
+  assert.match(ev(env, 'query', 'SELECT title FROM drive_docs').out, /週次定例/);
+});
+
+test('ops はセッションログの取り込みが古いと知らせる', () => {
+  const env = setup();
+  ev(env, 'sync');
+  fs.writeFileSync(path.join(env.root, '.kb', 'events.last_sync'), '2026-11-01T00:00:00.000Z');
+  // sync が日時を更新しないよう、索引をつながずに確かめる
+  assert.match(kb({ ...env, vars: { KB_EVENTS: '0' } }, 'ops').out, /セッションログの取り込みが 9 日前のまま/);
+});
+
+test('trim は正本のある場所では動かない', () => {
   const env = setup();
   ev(env, 'sync');
   const r = ev(env, 'trim', '2026-11-01');

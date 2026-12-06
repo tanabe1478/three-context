@@ -51,6 +51,7 @@ mkdir -p "$S/B/three-context/tools"
 rsync -a --exclude events.mjs --exclude '*.test.mjs' "$TC/" "$S/B/three-context/tools/"
 (cd "$S/B" && node three-context/tools/kb.mjs db)
 
+# C には、索引（events.sqlite）だけを写す。正本（log.sqlite）は写さない。
 # セッションログには質問に答えたときのやり取りが入っているので、C にはいちばん古い質問の日より前の分だけを残す。
 # その日より後に知識層へ足した資料は A・B にも入っているので、C は B より不利な側に寄る
 CONDS=(A B)

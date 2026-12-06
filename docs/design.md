@@ -48,18 +48,22 @@ What each part of three-context chose and what it did not. The supporting litera
 
 ## Session logs and originals
 
-- Claude Code session logs are copied to `.kb/sessions/` and kept. Messages, tool calls, and tool results go into `.kb/events.sqlite` for search. Only what was added since the last run is imported.
+- Claude Code session logs are stored in `.kb/log.sqlite`, line by line and byte for byte. This is the source of truth for sessions. Messages, tool calls, and tool results are derived from it into `.kb/events.sqlite` for search. Only what was added since the last run is imported.
+- The store and the index are separate files. The index can be deleted and rebuilt. The store is append-only and must be kept.
+- Session logs are easy to damage: the agent deletes them after 30 days, and a file can change while it is being read. So the store is built to import without altering anything and to notice damage: stored lines are read back and compared by hash, a rewritten source is kept as a new generation instead of being overwritten, a periodic check compares hashes and line counts, a backup is taken only after the check passes, and the original files can be restored byte for byte.
 - From tool results in the session logs, Slack search results and threads and Google Drive documents are extracted into tables of original text. Nothing new is fetched. The daily extraction is itself an agent session, so the originals are already in the logs.
 - Summaries and extractions continue to be produced, but as an index, not as a replacement for the originals.
 - `kb.mjs search` lists the settled layer and summaries first and originals after them. For session logs it reports only the number of hits, so that past trial and error does not appear side by side with settled knowledge.
-- `kb.mjs` and `events.mjs` are connected only through `.kb/events.sqlite`. Removing `events.mjs` and that file detaches the feature.
+- `kb.mjs` and `events.mjs` are connected only through `.kb/events.sqlite`. Deleting the index and setting `KB_EVENTS=0` detaches search. The store (`log.sqlite`) stays.
 - Searches are recorded in `.kb/access.jsonl`. This shows zero-hit searches and frequently hit documents.
 - Not chosen:
   - Keeping only extractions and summaries: what was dropped at extraction time cannot be looked up locally.
   - Adopting a framework for building agents: its log search was tied to the framework's own record format and could not be used on an existing agent's logs. Only the shape of the interface (describe, search, query) was borrowed.
   - Fetching chat and documents separately to build a cache: the agent would have to copy out the originals, which costs money and introduces copying errors.
   - Putting session logs into `kb.sqlite`: `kb.sqlite` is rebuilt as a whole, and the logs keep growing during a session.
-- Cost: the index grows. Old trial and error shows up in search. Session logs contain confidential information as tool results.
+  - Keeping a file copy of the logs as the source of truth and treating all SQLite as derived (the first version): storage was doubled, fields outside the index could not be queried with SQL, and the format was tied to one agent.
+  - Making the search index the source of truth: the index drops line types and truncates long tool results, so information would be lost at import time.
+- Cost: `log.sqlite` must not be deleted, and its backup doubles the storage. The index grows. Old trial and error shows up in search. Session logs contain confidential information as tool results.
 - The effect has not been measured yet. `KB_BENCH_EVENTS=1 tools/kb-bench.sh` makes the comparison possible.
 
 ## Maintenance, and rethinking the mechanism

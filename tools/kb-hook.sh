@@ -1,7 +1,7 @@
 #!/bin/zsh
 # SessionStart フックから呼ぶ。次の3つを行い、すぐ戻る。
 #   1. コネクタの同期（sources-sync.sh）を、1日1回バックグラウンドで起動する
-#   2. セッションログの写しと索引の更新（events.mjs sync）を、バックグラウンドで起動する
+#   2. セッションログの取り込み（events.mjs sync）を、バックグラウンドで起動する。前回の検査から 7 日を超えていたら、検査と写しも行う
 #   3. 量が増えたときの運用で対応が要るもの（kb.mjs ops）を、対話中の Claude に additionalContext で知らせる
 # Slack の抽出は slack-decisions-hook.sh が別に行う。
 #
@@ -42,9 +42,9 @@ if should_start; then
   fi
 fi
 
-# セッションログを .kb/sessions/ に写し、索引に足す。増えた分だけなので、起動のたびに行う
+# セッションログを .kb/log.sqlite に入れ、索引に足す。増えた分だけなので、起動のたびに行う
 if [[ -z "${KB_HOOK_DRY_RUN:-}" && -f "$TC/events.mjs" ]]; then
-  nohup node "$TC/events.mjs" sync --quiet >/dev/null 2>>"$LOGS/events.log" &!
+  nohup node "$TC/events.mjs" sync --quiet --auto-verify >/dev/null 2>>"$LOGS/events.log" &!
 fi
 
 findings=("${(@f)$(node "$TC/kb.mjs" ops --today "$today" 2>/dev/null)}")

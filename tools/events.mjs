@@ -52,7 +52,45 @@ const FLAGS = ['--root', '--src', '--type', '--tool', '--session', '--from', '--
 const ROOT = findRoot(args);
 const SELF = toolCommand(ROOT, fileURLToPath(import.meta.url));
 // Claude Code は、作業ディレクトリの英数字以外を - に置き換えた名前でログを置く
-const SRC = path.resolve(opt('--src') ?? path.join(os.homedir(), '.claude', 'projects', ROOT.replace(/[^A-Za-z0-9]/g, '-')));
+const PROJECTS = path.join(os.homedir(), '.claude', 'projects');
+const SLUG = ROOT.replace(/[^A-Za-z0-9]/g, '-');
+const SRC = path.resolve(opt('--src') ?? path.join(PROJECTS, SLUG));
+
+// 取り込む元の場所。ワークスペースのルートで始めたセッションに加えて、その中のサブディレクトリで始めたセッションも入れる。
+// サブディレクトリのログは <ルートの名前>-<続き> という名前の場所にあるが、名前だけでは、ルートの隣にある別のディレクトリと
+// 区別できない。ログの行にある作業ディレクトリ（cwd）がルートの中にあるものだけを選ぶ。
+// 返すのは { dir, prefix }。prefix は log.sqlite の中のパスの先頭に付ける（ルートは空、ほかは「@<続き>/」）
+function sourceDirs() {
+  const out = [{ dir: SRC, prefix: '' }];
+  if (opt('--src') || !fs.existsSync(PROJECTS)) return out;
+  for (const name of fs.readdirSync(PROJECTS).sort()) {
+    if (!name.startsWith(`${SLUG}-`)) continue;
+    const dir = path.join(PROJECTS, name);
+    if (!fs.statSync(dir).isDirectory() || !startedInside(dir)) continue;
+    out.push({ dir, prefix: `@${name.slice(SLUG.length + 1)}/` });
+  }
+  return out;
+}
+
+// その場所のログが、ワークスペースの中で始めたセッションのものか。最初に見つかった cwd で決める
+function startedInside(dir) {
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.jsonl')).sort()) {
+    const fd = fs.openSync(path.join(dir, f), 'r');
+    const buf = Buffer.alloc(262144);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    fs.closeSync(fd);
+    const m = buf.subarray(0, n).toString('utf8').match(/"cwd":"((?:[^"\\]|\\.)*)"/);
+    if (!m) continue;
+    let cwd;
+    try {
+      cwd = JSON.parse(`"${m[1]}"`);
+    } catch {
+      continue;
+    }
+    return cwd === ROOT || cwd.startsWith(ROOT + path.sep);
+  }
+  return false;
+}
 const LOG_FILE = path.join(ROOT, '.kb', 'log.sqlite');
 const BACKUP_FILE = path.join(ROOT, '.kb', 'backup', 'log.sqlite');
 const SYNC_STAMP = path.join(ROOT, '.kb', 'events.last_sync');
@@ -127,7 +165,7 @@ function openLog(readOnly = false) {
   return db;
 }
 
-// 元の場所のファイルを log.sqlite に入れる。jsonl は行ごと、ほかのファイルは丸ごと。memory/ は入れない
+// 元の場所（sourceDirs）のファイルを log.sqlite に入れる。jsonl は行ごと、ほかのファイルは丸ごと。直下の memory/ は入れない
 function ingestLog(log) {
   const now = new Date().toISOString();
   const st = {
@@ -218,16 +256,28 @@ function ingestLog(log) {
     for (const ent of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       const rel = relDir ? `${relDir}/${ent.name}` : ent.name;
       const p = path.join(dir, ent.name);
-      if (ent.isDirectory()) {
-        if (relDir === '' && ent.name === 'memory') continue;
-        walk(p, rel);
-      } else if (ent.isFile()) {
+      if (ent.isDirectory()) walk(p, rel);
+      else if (ent.isFile()) {
         if (ent.name.endsWith('.jsonl')) jsonl(p, rel);
         else blob(p, rel);
       }
     }
   };
-  if (fs.existsSync(SRC)) walk(SRC, '');
+  for (const { dir, prefix } of sourceDirs()) {
+    if (!fs.existsSync(dir)) continue;
+    // prefix は「@<続き>/」。walk には末尾の / を除いて渡す
+    const base = prefix.replace(/\/$/, '');
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const rel = base ? `${base}/${ent.name}` : ent.name;
+      const p = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        if (ent.name !== 'memory') walk(p, rel);
+      } else if (ent.isFile()) {
+        if (ent.name.endsWith('.jsonl')) jsonl(p, rel);
+        else blob(p, rel);
+      }
+    }
+  }
   return counts;
 }
 
@@ -453,7 +503,7 @@ function ingest(db, log) {
     setOffset: db.prepare('INSERT INTO files (path, offset) VALUES (?, ?) ON CONFLICT(path) DO UPDATE SET offset = excluded.offset'),
     event: db.prepare('INSERT OR IGNORE INTO events (session_id, agent, ts, type, tool, tool_use_id, uuid, block, chars, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     fts: db.prepare('INSERT INTO events_fts (rowid, text) VALUES (?, ?)'),
-    blobOf: log.prepare('SELECT content FROM blobs WHERE path = ? ORDER BY id DESC LIMIT 1'),
+    blobOf: log.prepare("SELECT content FROM blobs WHERE path = ?1 OR path LIKE '%/' || ?1 ORDER BY id DESC LIMIT 1"),
     lines: log.prepare('SELECT id, raw FROM lines WHERE id > ? ORDER BY id LIMIT 2000'),
     toolOf: db.prepare("SELECT tool, text FROM events WHERE tool_use_id = ? AND type = 'tool_use' LIMIT 1"),
     title: db.prepare('INSERT INTO session_titles (session_id, title) VALUES (?, ?) ON CONFLICT(session_id) DO UPDATE SET title = excluded.title'),
@@ -551,7 +601,7 @@ function ingest(db, log) {
 function sync() {
   const t = Date.now();
   // 元の場所も正本もなければ、何も作らない（計測用のコピーやテストのワークスペース）
-  if (!fs.existsSync(SRC) && !fs.existsSync(LOG_FILE)) return;
+  if (!sourceDirs().some((s) => fs.existsSync(s.dir)) && !fs.existsSync(LOG_FILE)) return;
   const log = openLog();
   const l = ingestLog(log);
   const db = openDb();

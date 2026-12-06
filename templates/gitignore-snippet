@@ -1,0 +1,7 @@
+# three-context: 索引、セッションログの写し、利用の記録
+/.kb/
+/sources/slack/logs/
+# コネクタの cache（正本は外部にある）。コネクタごとに足す
+# /sources/<コネクタ>/cache/
+# three-context 自体は独立した git リポジトリ
+/three-context/

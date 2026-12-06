@@ -1,0 +1,13 @@
+{
+  "connectors": [
+    { "module": "connectors/wiki.mjs", "sync": ["node", "connectors/wiki-sync.mjs"] }
+  ],
+  "ops": {
+    "maintainDays": 30,
+    "rethinkDays": 90
+  },
+  "bench": {
+    "base": "",
+    "copy": ["sources/wiki/cache"]
+  }
+}

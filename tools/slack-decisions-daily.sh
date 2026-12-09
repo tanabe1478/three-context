@@ -16,10 +16,16 @@ log="sources/slack/logs/$(date +%Y%m%d-%H%M%S).log"
 # PATH に依存しないよう、claude を絶対パスで呼ぶ
 CLAUDE="${CLAUDE:-$(command -v claude || echo "$HOME/.local/bin/claude")}"
 
+# 今日を渡されたときは、終わっていない日なので state を進めない。スキルが進めても元に戻す
+state=sources/slack/state.json
+keep=""
+[[ "${1:-}" == "$(TZ=Asia/Tokyo date +%Y-%m-%d)" && -f "$state" ]] && keep="$(<"$state")"
+
 rc=0
 "$CLAUDE" -p "/slack-decisions ${1:-}" \
-  --allowedTools "mcp__claude_ai_Slack__slack_search_public mcp__claude_ai_Slack__slack_read_thread Read Write Edit Glob Grep" \
+  --allowedTools "mcp__claude_ai_Slack__slack_search_public mcp__claude_ai_Slack__slack_search_public_and_private mcp__claude_ai_Slack__slack_read_thread mcp__claude_ai_Slack__slack_get_reactions Read Write Edit Glob Grep" \
   --max-turns 150 \
   >"$log" 2>&1 || rc=$?
+[[ -n "$keep" ]] && print -r -- "$keep" >"$state"
 echo "exit=$rc log=$log"
 exit $rc
